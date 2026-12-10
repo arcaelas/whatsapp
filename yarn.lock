@@ -827,22 +827,27 @@ atomic-sleep@^1.0.0:
   resolved "https://registry.yarnpkg.com/atomic-sleep/-/atomic-sleep-1.0.0.tgz#eb85b77a601fc932cfe432c5acd364a9e2c9075b"
   integrity sha512-kNOjDqAh7px0XWNI+4QbzoiR/nTkHAWNud2uvnJquD1/x5a7EQZMJT0AczqK0Qn67oY/TTQ1LbUKajZpp3I9tQ==
 
-baileys@7.0.0-rc14:
-  version "7.0.0-rc14"
-  resolved "https://registry.yarnpkg.com/baileys/-/baileys-7.0.0-rc14.tgz#d4495d44c839b16bc6da0eb3e3f2aeda38376040"
-  integrity sha512-pewtrljhWx5JTUBvvkXZz1fL3JPiwzjBsnhx/DWf2LWBx1cZNH7J/sF22xDehba5mySWUQU4a1Pwt7lWARUxaA==
+baileys-core@^0.6.1:
+  version "0.6.1"
+  resolved "https://registry.yarnpkg.com/baileys-core/-/baileys-core-0.6.1.tgz#8baae9b5b05012fa6103f4a4b27a3eb8c7c1055a"
+  integrity sha512-drQflkpZlOfcmvOfJLNknQFncbo5grCFRPPIk4uSD4tmZ1JSCoSeWHbbVmBNgj2ScT59YPRvC9N0xsatrqLutg==
+
+baileys@7.2.0:
+  version "7.2.0"
+  resolved "https://registry.yarnpkg.com/baileys/-/baileys-7.2.0.tgz#454fa7bd31f54571114871c6ed1e164430d528ee"
+  integrity sha512-gnaIalct437AIBpjLUEMSUDTqllhtFZ6gHJ9nHaZPihW7TEEzGwSpfk65TrUAgyfObMx/wGpDBi8ERv2reW4Xg==
   dependencies:
     "@cacheable/node-cache" "^1.4.0"
     "@hapi/boom" "^9.1.3"
     async-mutex "^0.5.0"
-    libsignal "^6.0.0"
+    baileys-core "^0.6.1"
+    libsignal "^7.0.1"
+    long "^5.2.3"
     lru-cache "^11.1.0"
-    music-metadata "^11.12.3"
-    p-queue "^9.0.0"
+    music-metadata "^11.16.0"
     pino "^9.6"
-    protobufjs "^7.5.6"
-    whatsapp-rust-bridge "0.5.4"
-    ws "^8.13.0"
+    protococktail "^3.1057788672.0"
+    ws "^8.21.0"
 
 balanced-match@^1.0.0:
   version "1.0.2"
@@ -966,10 +971,10 @@ concat-map@0.0.1:
   resolved "https://registry.yarnpkg.com/concat-map/-/concat-map-0.0.1.tgz#d8a96bd77fd68df7793a73036a3ba0d5405d477b"
   integrity sha512-/Srv4dswyQNBfohGpz9o6Yb3Gz3SrUDqBH5rTuhGR7ahtlbYKnVxw2bCFMRljaA7EXHaXZ8wsHdodFvbkhKmqg==
 
-content-type@^2.0.0:
-  version "2.0.0"
-  resolved "https://registry.yarnpkg.com/content-type/-/content-type-2.0.0.tgz#2fb3ede69dffa0af78ca7c4ce7589680638b56df"
-  integrity sha512-j/O/d7GcZCyNl7/hwZAb606rzqkyvaDctLmckbxLzHvFBzTJHuGEdodATcP3yIRoDrLHkIATJuvzbFlp/ki2cQ==
+content-type@^2.1.0:
+  version "2.1.0"
+  resolved "https://registry.yarnpkg.com/content-type/-/content-type-2.1.0.tgz#d9389c43c0a8cf6a355db464d21e07092a40493a"
+  integrity sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag==
 
 cross-spawn@^7.0.6:
   version "7.0.6"
@@ -979,11 +984,6 @@ cross-spawn@^7.0.6:
     path-key "^3.1.0"
     shebang-command "^2.0.0"
     which "^2.0.1"
-
-curve25519-js@^0.0.4:
-  version "0.0.4"
-  resolved "https://registry.yarnpkg.com/curve25519-js/-/curve25519-js-0.0.4.tgz#e6ad967e8cd284590d657bbfc90d8b50e49ba060"
-  integrity sha512-axn2UMEnkhyDUPWOwVKBMVIzSQy2ejH2xRGy1wq81dqRwApXfIzfbE3hIX0ZRFBIihf/KDqK158DLwESu4AK1w==
 
 debug@^4.3.1, debug@^4.3.2, debug@^4.3.4, debug@^4.4.3:
   version "4.4.3"
@@ -1124,11 +1124,6 @@ esutils@^2.0.2:
   version "2.0.3"
   resolved "https://registry.yarnpkg.com/esutils/-/esutils-2.0.3.tgz#74d2eb4de0b8da1293711910d50775b9b710ef64"
   integrity sha512-kVscqXk4OCp68SZ0dkgEKVi6/8ij300KBWTJq32P/dYeWTSwK41WyTxalN1eRmA5Z9UU/LX9D7FWSmV9SAYx6g==
-
-eventemitter3@^5.0.1:
-  version "5.0.4"
-  resolved "https://registry.yarnpkg.com/eventemitter3/-/eventemitter3-5.0.4.tgz#a86d66170433712dde814707ac52b5271ceb1feb"
-  integrity sha512-mlsTRyGaPBjPedk6Bvw+aqbsXDtoAyAzm5MO7JgU+yVRyMQ5O8bD4Kcci7BS85f93veegeCPkL8R4GLClnjLFw==
 
 fast-deep-equal@^3.1.1, fast-deep-equal@^3.1.3:
   version "3.1.3"
@@ -1430,13 +1425,12 @@ levn@^0.4.1:
     prelude-ls "^1.2.1"
     type-check "~0.4.0"
 
-libsignal@^6.0.0:
-  version "6.0.0"
-  resolved "https://registry.yarnpkg.com/libsignal/-/libsignal-6.0.0.tgz#b2cbd46f795b1723168db95a07cbdff813a2f76f"
-  integrity sha512-d/5V3YFtDljbFMufz4ncyUYGYhJl+vzAe+c2EFFBQ6bz1h8Q3IOMEGXYMzlibU60I+e8GagMMpji18iez3P1hA==
+libsignal@^7.0.1:
+  version "7.0.1"
+  resolved "https://registry.yarnpkg.com/libsignal/-/libsignal-7.0.1.tgz#816bbf80bc5db62d891d8b51434eb435328d639a"
+  integrity sha512-2IIW9BfGmvPvFU3nOisec2x4WU4HKkJzgceXQMGQ6OH3qBiv1vITOCTii0AAK6gEeFDrtTXPFLiNjSzdmaHB6w==
   dependencies:
-    curve25519-js "^0.0.4"
-    protobufjs "^7.5.5"
+    baileys-core "^0.6.1"
 
 locate-path@^5.0.0:
   version "5.0.0"
@@ -1467,7 +1461,7 @@ lodash.merge@^4.6.2:
   resolved "https://registry.yarnpkg.com/lodash.merge/-/lodash.merge-4.6.2.tgz#558aa53b43b661e1925a0afdfa36a9a1085fe57a"
   integrity sha512-0KpjqXRVvrYyCsX1swR/XTK0va6VQkQM6MNo7PqW77ByjAhoARA8EfrP1N4+KlKj8YS0ZUCtRT/YUuhyYDujIQ==
 
-long@^5.3.2:
+long@^5.2.3, long@^5.3.2:
   version "5.3.2"
   resolved "https://registry.yarnpkg.com/long/-/long-5.3.2.tgz#1d84463095999262d7d7b7f8bfd4a8cc55167f83"
   integrity sha512-mNAgZ1GmyNhD7AuqnTG3/VQ26o760+ZYBPKjPvugO8+nLbYfX6TVpJPseBvopbdY+qpZ/lKUnmEc1LeZYS3QAA==
@@ -1514,14 +1508,14 @@ ms@^2.1.3:
   resolved "https://registry.yarnpkg.com/ms/-/ms-2.1.3.tgz#574c8138ce1d2b5861f0b44579dbadd60c6615b2"
   integrity sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==
 
-music-metadata@^11.12.3:
-  version "11.13.0"
-  resolved "https://registry.yarnpkg.com/music-metadata/-/music-metadata-11.13.0.tgz#bb7355e8c6dc200551aa13c846bfd6ab552e723d"
-  integrity sha512-uXRaov9dfjSpQufXIU7sMxVZnh+FilCQv2mXn+K5EJ/decP3dTWrgvPYa5r6MtRbieNSCE708Da4J0u1UGfQIw==
+music-metadata@^11.16.0:
+  version "11.16.1"
+  resolved "https://registry.yarnpkg.com/music-metadata/-/music-metadata-11.16.1.tgz#3a4902a14403e9c7c8b221b98724fe95aee27329"
+  integrity sha512-uR/mHK6eyfl8h3jVCobF5b38Mfg1IDJMiBxIVbmm5F+G1OXEFcUpQHveO84tJBAqvY93GCRY2R4kDyx7s06Rug==
   dependencies:
     "@borewit/text-codec" "^0.2.2"
     "@tokenizer/token" "^0.3.0"
-    content-type "^2.0.0"
+    content-type "^2.1.0"
     debug "^4.4.3"
     file-type "^21.3.4"
     media-typer "^2.0.0"
@@ -1589,19 +1583,6 @@ p-locate@^5.0.0:
   integrity sha512-LaNjtRWUBY++zB5nE/NwcaoMylSPk+S+ZHNB1TzdbMJMny6dynpAGt7X/tl/QYq3TIeE6nxHppbo2LGymrG5Pw==
   dependencies:
     p-limit "^3.0.2"
-
-p-queue@^9.0.0:
-  version "9.1.2"
-  resolved "https://registry.yarnpkg.com/p-queue/-/p-queue-9.1.2.tgz#584a48619ac61ff0f9b3661eae9ca60018512f31"
-  integrity sha512-ktsDOALzTYTWWF1PbkNVg2rOt+HaOaMWJMUnt7T3qf5tvZ1L8dBW3tObzprBcXNMKkwj+yFSLqHso0x+UFcJXw==
-  dependencies:
-    eventemitter3 "^5.0.1"
-    p-timeout "^7.0.0"
-
-p-timeout@^7.0.0:
-  version "7.0.1"
-  resolved "https://registry.yarnpkg.com/p-timeout/-/p-timeout-7.0.1.tgz#95680a6aa693c530f14ac337b8bd32d4ec6ae4f0"
-  integrity sha512-AxTM2wDGORHGEkPCt8yqxOTMgpfbEHqF51f/5fJCmwFC3C/zNcGT63SymH2ttOAaiIws2zVg4+izQCjrakcwHg==
 
 p-try@^2.0.0:
   version "2.2.0"
@@ -1725,10 +1706,10 @@ process-warning@^5.0.0:
   resolved "https://registry.yarnpkg.com/process-warning/-/process-warning-5.0.0.tgz#566e0bf79d1dff30a72d8bbbe9e8ecefe8d378d7"
   integrity sha512-a39t9ApHNx2L4+HBnQKqxxHNs1r7KF+Intd8Q/g1bUh6q0WIp9voPXJ/x0j+ZL45KF1pJd9+q2jLIRMfvEshkA==
 
-protobufjs@^7.5.5, protobufjs@^7.5.6:
-  version "7.6.4"
-  resolved "https://registry.yarnpkg.com/protobufjs/-/protobufjs-7.6.4.tgz#8bb000300026efd63eb7951d26e5dbb38f5658f2"
-  integrity sha512-RJJPTTpvFfHcWLkIa2JFWK4XvtSzS0yEWDmunqHXli1h3JlkbcQZXDZdcWxv+JK3Xsl5/UFDPZ0iGm7DAengYw==
+protobufjs@^7.6.5:
+  version "7.6.6"
+  resolved "https://registry.yarnpkg.com/protobufjs/-/protobufjs-7.6.6.tgz#7a3923e8e32b0ee2ff689f8eed6e455c090ac67e"
+  integrity sha512-dYDWdjSl5RNb7SgPxGQcRU+GtvP7s2fpkrY0r432PcOIaZ0/rBcxEZnQN67iJhFuQiVw754JDoPruPCNdGsbjg==
   dependencies:
     "@protobufjs/aspromise" "^1.1.2"
     "@protobufjs/base64" "^1.1.2"
@@ -1741,6 +1722,14 @@ protobufjs@^7.5.5, protobufjs@^7.5.6:
     "@protobufjs/utf8" "^1.1.1"
     "@types/node" ">=13.7.0"
     long "^5.3.2"
+
+protococktail@^3.1057788672.0:
+  version "3.1058029178.0"
+  resolved "https://registry.yarnpkg.com/protococktail/-/protococktail-3.1058029178.0.tgz#52cc87effbf51a00e811956dfd2854e1d736ea4e"
+  integrity sha512-obJRbLJnBzeYa3l/qrG1SleSYMySiY1Lj1eeh7UOlyJulib9kbAFEfaVWcCwUXtajhnPvHugBZo7ZqH7QhZdGA==
+  dependencies:
+    long "^5.2.3"
+    protobufjs "^7.6.5"
 
 punycode@^2.1.0:
   version "2.3.1"
@@ -2025,11 +2014,6 @@ uri-js@^4.2.2:
   dependencies:
     punycode "^2.1.0"
 
-whatsapp-rust-bridge@0.5.4:
-  version "0.5.4"
-  resolved "https://registry.yarnpkg.com/whatsapp-rust-bridge/-/whatsapp-rust-bridge-0.5.4.tgz#98a3313b4c231967cb411336e752d71cee4ed4a0"
-  integrity sha512-yYO1qSs0Fe7tGtnxOFHomocUD6IZtoAgmA4oDFyGIRZ67D3QZk3w7swA6XXFXNQngiyrg2k7tul6IrM3eUFh7A==
-
 which-module@^2.0.0:
   version "2.0.1"
   resolved "https://registry.yarnpkg.com/which-module/-/which-module-2.0.1.tgz#776b1fe35d90aebe99e8ac15eb24093389a4a409"
@@ -2061,10 +2045,10 @@ wrap-ansi@^6.2.0:
     string-width "^4.1.0"
     strip-ansi "^6.0.0"
 
-ws@^8.13.0:
-  version "8.20.0"
-  resolved "https://registry.yarnpkg.com/ws/-/ws-8.20.0.tgz#4cd9532358eba60bc863aad1623dfb045a4d4af8"
-  integrity sha512-sAt8BhgNbzCtgGbt2OxmpuryO63ZoDk/sqaB/znQm94T4fCEsy/yV+7CdC1kJhOU9lboAEU7R3kquuycDoibVA==
+ws@^8.21.0:
+  version "8.23.2"
+  resolved "https://registry.yarnpkg.com/ws/-/ws-8.23.2.tgz#89f3d8190079bc1ee97e093d4c8954feb5df523b"
+  integrity sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==
 
 xml-naming@^0.1.0:
   version "0.1.0"
