@@ -118,6 +118,7 @@ export default function message(instance: Instance) {
         const poll = key && vote?.vote?.encPayload && vote.vote.encIv
             ? attempt(raw, origin, (who, creator) => decryptPollVote({ encPayload: vote.vote!.encPayload!, encIv: vote.vote!.encIv! }, { pollCreatorJid: creator, pollMsgId: origin.key.id!, pollEncKey: key, voterJid: who }))
             : null;
+        if (poll?.selectedOptions) poll.selectedOptions = poll.selectedOptions.map((option) => Buffer.from(option));
         const event = key && response?.encPayload && response.encIv
             ? attempt(raw, origin, (who, creator) => decryptEventResponse({ encPayload: response.encPayload!, encIv: response.encIv! }, { eventCreatorJid: creator, eventMsgId: origin.key.id!, eventEncKey: key, responderJid: who }))
             : null;
@@ -745,7 +746,10 @@ export default function message(instance: Instance) {
 
         /** Votos agregados por opción. / Votes aggregated by option. */
         get #tally() {
-            return getAggregateVotesInPollMessage({ message: base(timeline_of(this)).message ?? undefined, pollUpdates: this.#votes }, own());
+            const updates = this.#votes.map((update) => (update.vote?.selectedOptions
+                ? { ...update, vote: { ...update.vote, selectedOptions: update.vote.selectedOptions.map((option) => Buffer.from(option)) } }
+                : update));
+            return getAggregateVotesInPollMessage({ message: base(timeline_of(this)).message ?? undefined, pollUpdates: updates }, own());
         }
 
         /** true si admite varias respuestas: WhatsApp manda 1 en las de una sola. / true when multi-select: WhatsApp sends 1 for single-choice ones. */

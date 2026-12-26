@@ -62,6 +62,8 @@ All notable changes to `@arcaelas/whatsapp` will be documented in this file.
 - **`stopped-typing` y `stopped-recording` salen de la presencia:** baileys reporta el fin de la escritura como `available`, así que nunca se emitían; ahora llega como `online`.
 - **`pinned(true)` cuenta los fijados con una sola lectura:** recorría hasta 1000 chats del engine; ahora lee el índice `/pinned`, que mantienen los ecos de WhatsApp (`chats.upsert`, `chats.update`, `chats.delete`, la unión de un LID con su teléfono) y que se arma en la primera conexión si falta.
 - **La ficha propia lleva el nombre público de la cuenta**, que baileys guarda en las credenciales y no emite como contacto: en `chat.members()` la cuenta salía con su teléfono por nombre.
+- **`baileys` actualizado a `7.2.0`** para confirmar el stanza `<status>` (evita sesiones sordas y `badSession` por acuses) y normalización a `Buffer` de `selectedOptions` en votos descifrados para que `options` y `votes()` coincidan con los hashes de `baileys 7.2.0`.
+- **Logs de `libsignal` silenciados** en consola para no volcar `SessionEntry` con llaves privadas del ratchet.
 
 ## [8.4.0] - 2026-09-08
 

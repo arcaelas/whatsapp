@@ -38,6 +38,30 @@ import { internal } from '~/lib/sender';
 import { append, deliver, delivery, deserialize, jid_of, serialize, type Engine } from '~/lib/store';
 
 /**
+ * libsignal, dependencia de baileys, escribe en consola el `SessionEntry` completo, con las llaves
+ * privadas del ratchet, cada vez que abre, cierra o descarta una sesión. Se descartan sólo esas
+ * líneas, por su prefijo exacto; todo lo demás llega a la consola sin cambios. El símbolo global
+ * evita envolver la consola dos veces cuando se cargan juntas la build CJS y la ESM.
+ * libsignal, a baileys dependency, writes the whole `SessionEntry`, ratchet private keys included,
+ * to the console every time it opens, closes or drops a session. Only those lines are dropped, by
+ * their exact prefix; everything else reaches the console unchanged. The global symbol avoids
+ * wrapping the console twice when the CJS and ESM builds load together.
+ */
+const SIGNAL_LEAKS = ['Closing session:', 'Opening session:', 'Removing old closed session:', 'Session already closed'];
+const SIGNAL_MUTED = Symbol.for('@arcaelas/whatsapp/signal-muted');
+if (!(globalThis as unknown as Record<symbol, boolean>)[SIGNAL_MUTED]) {
+    (globalThis as unknown as Record<symbol, boolean>)[SIGNAL_MUTED] = true;
+    for (const level of ['info', 'warn'] as const) {
+        const original = console[level].bind(console);
+        console[level] = (...args: unknown[]) => {
+            const head = args[0];
+            if (typeof head === 'string' && SIGNAL_LEAKS.some((prefix) => head.startsWith(prefix))) return;
+            original(...args);
+        };
+    }
+}
+
+/**
  * Cola por ruta para las escrituras de sesión: baileys escribe la misma llave en paralelo y un
  * estado viejo que aterriza después del nuevo hace que WhatsApp cierre la sesión en el handshake.
  * Per-path queue for session writes: baileys writes the same key in parallel and an old state
