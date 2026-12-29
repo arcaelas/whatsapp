@@ -369,8 +369,8 @@ export default class WhatsApp {
                  * historial se guarda sin esos avisos. Sólo la primera conexión tras vincular espera
                  * historial: termina con el último bloque RECENT (`progress` 100) o cuando baileys deja de
                  * esperarlo; una reconexión se abre al recibir las pendientes. Sin señal se abre sola tras
-                 * 30 s sin bloques de historial ni mensajes pendientes, y un socket que se cierra suelta
-                 * lo retenido sin anunciar nada.
+                 * 30 s sin bloques de historial ni mensajes pendientes, y un socket que se cierra avisa
+                 * lo retenido sin emitir `history:synced`.
                  * Connection gate: the notices of live messages —`message:created`, `message:forwarded`
                  * and `chat:invited`— wait in arrival order until the pending notifications and the
                  * history are done, and go out right after `history:synced`; the history is stored without
@@ -378,7 +378,7 @@ export default class WhatsApp {
                  * the last RECENT chunk (`progress` 100) or when baileys stops waiting for it; a
                  * reconnection opens on receiving the pending ones. Without a signal it opens by itself
                  * after 30 s without history chunks nor pending messages, and a socket that closes
-                 * releases what it held without announcing anything.
+                 * announces what it held without emitting `history:synced`.
                  */
                 const gate = { offline: false, history: false, syncing: false, synced: false, timer: undefined as ReturnType<typeof setTimeout> | undefined, held: [] as (() => void)[] };
                 const archive = new WeakSet<WAMessage>();
@@ -569,7 +569,8 @@ export default class WhatsApp {
                                     const stored = deserialize<{ url: string | null; at?: number }>(await engine.get(path));
                                     if (stored) await engine.set(path, serialize({ ...stored, at: 0 }));
                                 }));
-                                this.emit('chat:changed', await room(id), 'photo', this);
+                                const place = deserialize<ChatRaw & { id: string }>(await engine.get(`/chat/${id}`));
+                                if (place) this.emit('chat:changed', new this.Chat(place), 'photo', this);
                             }
                         }
                     }).catch(() => null);

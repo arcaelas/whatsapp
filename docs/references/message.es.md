@@ -14,7 +14,7 @@ edición, eliminación —, hereda los envíos de `Sender`, y once subclases esp
 | `Document` | `name`, `pages`, `size`, `thumb` |
 | `Location` | `lat`, `lng`, `name`, `address`, `live`, `link` |
 | `Poll` | `multiple`, `options`, `votes()`, `select()` |
-| `VCard` | `contacts` — `{ name, phone }`, con el teléfono en E.164 (sólo dígitos cuando la tarjeta no trae código de país). |
+| `VCard` | `contacts` — `{ name, phone, email }`, con el teléfono en E.164 (sólo dígitos cuando la tarjeta no trae código de país) y el primer EMAIL, o `null`. |
 | `Event` | `name`, `start`, `end`, `canceled`, `link`, `place`, `going`, `attendees()`, `select()` |
 | `Product` | `pid`, `name`, `price`, `currency`, `link`, `thumb()`, `photo()`, `sku`, `hidden`, `catalog()` |
 
@@ -231,8 +231,9 @@ content(): Promise<Buffer>
 stream(): Promise<Readable>
 ```
 
-El contenido. El media devuelve el binario guardado o lo descarga —pidiendo a WhatsApp el reenvío si
-caducó— y lo guarda; **lanza** si no se puede descargar. `stream()` entrega lo guardado o, si falta,
+El contenido. El media recibido no se descarga al llegar: devuelve el binario guardado o lo
+descarga en la primera llamada —pidiendo a WhatsApp el reenvío si caducó— y lo guarda; **lanza** si
+no se puede descargar. `stream()` entrega lo guardado o, si falta,
 la descarga mientras llega, sin acumularla en memoria ni guardarla: para guardarla está `content()`.
 Los mensajes de una sola vista también devuelven su binario: `once` dice si lo es. Los demás tipos
 lo derivan del timeline:
@@ -259,6 +260,24 @@ mentions(): Promise<Contact[]>
 Puentes al autor, al chat (guardado o mínimo), al mensaje **citado** cuando hay `mid`, y a los
 contactos mencionados en el cuerpo. `caption()` conserva el `@<id>` crudo de cada mención:
 reemplazarlo por el nombre le toca a quien lo muestra.
+
+### `receipts(offset?, limit?)`
+
+```typescript
+receipts(offset?: number, limit?: number): Promise<Receipt[]>
+// Receipt = { contact: Contact; status: 'delivered' | 'read' | 'played'; delivered_at: string | null; read_at: string | null; played_at: string | null }
+```
+
+Los acuses por destinatario de un mensaje propio, del más reciente al más antiguo: el contacto en un
+1:1, cada participante en un grupo, con el nivel mayor que alcanzó cada uno y cuándo llegó cada
+nivel, en ISO. En los grupos WhatsApp manda la reproducción como lectura, así que allí no hay
+`played`; los acuses de los demás dispositivos propios no cuentan. Cada nivel nuevo emite además
+`message:receipt`.
+
+```typescript title="receipts.ts"
+for (const { contact, status, read_at } of await msg.receipts()) console.log(contact.name, status, read_at);
+wa.on('message:receipt', (msg, chat, contact, status) => console.log(contact.name, status, msg.id));
+```
 
 ### `sub(handler)`
 
@@ -307,7 +326,7 @@ await wa.Message.text(cid, 'hola', { mid });           // los mismos estáticos 
 | `document(cid?, buf, extra)`  | `Buffer`                                                 | `file_name`, `mimetype?`, `caption?`         |
 | `location(cid?, loc, extra?)` | `{ lat, lng, name?, address? }`                          | —                                            |
 | `poll(cid?, input, extra?)`   | `{ content, options: [{ content }] }`                    | `multiple?`                                  |
-| `vcard(cid?, contacts, extra?)` | `{ name, phone }[]`                                    | —                                            |
+| `vcard(cid?, contacts, extra?)` | `({ name, phone } \| string)[]` — un texto es una vCard enviada tal cual, con el nombre de su `FN` | —      |
 | `event(cid?, data, extra?)`   | `{ name, caption?, start, end?, place?: { lat, lng, name?, address? } }` | —                            |
 
 `cid` sólo existe en los estáticos. Cada envío devuelve el `Message` creado, ya de la subclase
@@ -386,7 +405,10 @@ cifra el voto.
     Los votos viajan cifrados. El cliente suma cada `pollUpdateMessage` al timeline de la encuesta
     tal como lo emitió baileys, junto con el voto ya descifrado, y emite `message:updated`; `options`
     y `votes()` leen lo descifrado —sólo un voto que no se pudo descifrar al llegar se reintenta al
-    leer— y cuentan el último voto de cada votante por su hora de envío.
+    leer— y cuentan el último voto de cada votante por su hora de envío. Cada voto descifrado emite
+    además `message:voted` una vez, con el votante y los nombres de las opciones elegidas (una lista
+    vacía retira el voto); la respuesta a un evento emite `message:responded` con `'yes'`, `'no'` o
+    `'maybe'` y los acompañantes.
 
 !!! warning "`select()` es best-effort"
     Los votos emitidos se cifran y se retransmiten correctamente, pero WhatsApp **no** propaga un

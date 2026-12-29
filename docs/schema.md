@@ -61,10 +61,12 @@ collapses `//` and trims both ends.
 | `/chat/<cid>/message/<mid>`               | Message timeline: the `WAMessage` and every later event.                      |
 | `/chat/<cid>/message/<mid>/content`       | Media binary (raw, or `{ data: "<base64>" }`).                                |
 | `/chat/<cid>/message/<mid>/metadata`      | Message metadata.                                                             |
+| `/chat/<cid>/message/<mid>/receipt/<jid>` | Receipt of one recipient of an own message: baileys' `{ userJid, receiptTimestamp, readTimestamp, playedTimestamp }` merged per person. |
 | `/status/<id>`                            | Status timeline.                                                              |
 | `/status/<id>/content`                    | Status media binary (raw, or `{ data: "<base64>" }`).                         |
 | `/status/<id>/metadata`                   | Status metadata.                                                              |
 | `/status/<id>/audience`                   | Array of the JIDs `Feed.create()` published the status to; the revoke goes to them. |
+| `/status/<id>/receipt/<jid>`              | Receipt of one viewer of an own status, same shape as the message one.        |
 | `/lid/<lid>`                              | Forward map: LID → JID (serialized string).                                   |
 | `/lid/<pn>`                               | Reverse map: JID → LID (serialized string).                                   |
 | `/lid/<digits>_reverse`                   | Legacy fallback read by the JID resolver; written by older versions only.     |
@@ -93,6 +95,7 @@ collapses `//` and trims both ends.
 | `/chat/<cid>`                     | `conversationTimestamp` × 1000: the last activity, epoch ms (write time while it has none). |
 | `/chat/<cid>/message/<mid>`       | `messageTimestamp` × 1000 (epoch ms).                                                  |
 | `/status/<id>`                    | `messageTimestamp` × 1000 (epoch ms).                                                  |
+| `…/receipt/<jid>`                 | The latest timestamp of the receipt × 1000 (epoch ms): the most recent first.          |
 | `/catalog/<jid>/collection/<id>`  | Its position in the download: the first collection returned gets the highest score.    |
 | Everything else                   | None — the driver falls back to write time.                                            |
 
@@ -204,7 +207,7 @@ interface Chat {                             // baileys Chat
     description?: string | null;             // group description
     archived?: boolean | null;
     pinned?: number | null;                  // pin timestamp; null/absent = unpinned
-    muteEndTime?: number | null;             // epoch ms; <= Date.now() means unmuted
+    muteEndTime?: number | null;             // epoch ms; <= Date.now() means unmuted; -1 means muted forever
     unreadCount?: number | null;
     conversationTimestamp?: number | null;   // epoch seconds of the last activity: orders the list
     pnJid?: string | null;                   // phone JID of the chat, when known
@@ -330,8 +333,8 @@ The other types store nothing here: `content()` derives their payload from the t
 | `image` / `video` / `audio` / `sticker` / `document` | The decrypted bytes          | The stored bytes, or a new download.                                    |
 
 !!! info "The binary is written once"
-    The binary is written on the first delivery of a message, or when the library sends it, and only
-    when there are bytes to store. `Message.content()` returns it; when it is missing, it downloads it
+    The binary is written when the library sends it, or on the first `content()` of a received
+    message: received media is not downloaded on arrival. `Message.content()` returns it; when it is missing, it downloads it
     —asking WhatsApp to re-upload it when it expired—, stores it and returns it, and throws when it
     cannot be downloaded. `Message.stream()` delivers the stored one or the download as it arrives,
     without buffering nor storing it.

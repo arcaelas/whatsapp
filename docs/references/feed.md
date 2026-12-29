@@ -103,9 +103,38 @@ author(): Promise<Contact>
 ```
 
 `content()` is the media binary —the stored one or the download, which gets stored; it throws when
-it cannot be downloaded— or, on a text status, the caption as a Buffer. `stream()` delivers the
+it cannot be downloaded— or, on a text status, the caption as a Buffer. A received status is not
+downloaded on arrival: the first `content()` does it. `stream()` delivers the
 stored one or the download as it arrives, without buffering nor storing it. `author()` is the
 `Contact` who published it.
+
+### `reactions()` / `reactions(emoji)`
+
+```typescript
+reactions(): { emoji: string; count: number }[]
+reactions(emoji: string): Promise<boolean>
+```
+
+With no argument, the current reactions to the status grouped by emoji —each author's last one—.
+With an emoji it reacts to someone else's status, and `''` removes the reaction; it travels to the
+author and to the other own devices, as in WhatsApp, and the echo lands in the timeline with
+`feed:updated`. On an own status it rejects with `UNAUTHORIZED`.
+
+```typescript title="react.ts"
+wa.on('feed:created', async (post) => {
+    if (!post.me) await post.reactions('🔥');
+});
+```
+
+### `receipts(offset?, limit?)`
+
+```typescript
+receipts(offset?: number, limit?: number): Promise<Receipt[]>
+```
+
+Who viewed an own status, newest first, with the same `Receipt` shape as
+[`msg.receipts()`](message.md#receiptsoffset-limit): `contact`, `status` and the delivery and view
+times. Statuses only report the read, never `played`. Every first view also emits `feed:viewed`.
 
 ### Replies
 
@@ -148,6 +177,7 @@ keeps integration values under `/status/<id>/metadata`, the same way as
 | `feed:created` | `[feed, wa]`   | A status arrives from a contact, or you publish one with `Feed.create()`. |
 | `feed:updated` | `[feed, wa]`   | The status is viewed, by `seen(true)` or by a read receipt, or receives a reaction. |
 | `feed:deleted` | `[feed, wa]`   | The status is revoked, or `delete()` removes it.                       |
+| `feed:viewed`  | `[feed, contact, wa]` | Someone views an own status for the first time; `contact` is who. |
 
 Unlike `message:*`, the payload has **no chat argument**: statuses do not belong to a conversation.
 
@@ -161,6 +191,7 @@ Unlike `message:*`, the payload has **no chat argument**: statuses do not belong
 | `/status/<id>/audience`  | The JIDs `Feed.create()` published it to; `delete()` revokes it from them. |
 | `/status/<id>/content`   | The media binary of an image, video or audio status. A text status has none. |
 | `/status/<id>/metadata`  | The values written with `metadata()`.                                     |
+| `/status/<id>/receipt/<jid>` | The receipt of each viewer of an own status, as baileys' `{ userJid, receiptTimestamp, readTimestamp }` merged per person; `receipts()` reads it. |
 
 !!! note "Nothing expires by itself"
     The library does not delete statuses after 24 hours; `Feed.list()` leaves out the expired ones

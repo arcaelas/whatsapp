@@ -2,6 +2,29 @@
 
 All notable changes to `@arcaelas/whatsapp` will be documented in this file.
 
+## [9.0.1] - 2026-12-29
+
+### Added
+
+- **`history:synced`**: se emite una vez por conexión cuando terminan las notificaciones pendientes y, en la primera conexión tras vincular, el historial reciente. Los mensajes en vivo que llegan antes —los pendientes y los propios incluidos— esperan en orden de llegada y se emiten justo después; sin señal, la puerta se abre sola tras 30 s sin bloques de historial ni mensajes pendientes.
+- **`wa.close({ silent? })`**: cuelga el socket y deja de reconectar sin desvincular; `connect()` vuelve a abrir la misma sesión. `disconnect()` sigue desvinculando.
+- **`chat:presence`** `(chat, contact, action, wa)`, junto a `contact:presence`; `chat.sub()` en un grupo pide la presencia del grupo, la vuelve a pedir en cada reconexión y avisa quién en `contact`.
+- **Acuses por destinatario**: `msg.receipts()` y `feed.receipts()` devuelven `{ contact, status, delivered_at, read_at, played_at }` de cada destinatario de un mensaje propio o de quien vio un estado propio, guardados bajo `<ruta>/receipt/<jid>`; `message:receipt` avisa cada nivel nuevo y `feed:viewed` la primera vista de un estado propio.
+- **Invitaciones a grupos**: `chat:invited` `(chat, inviter, { code, expires_at, message }, wa)` al recibir una invitación por mensaje; `wa.Chat.join(message)` la acepta; `chat.invite(...who)` agrega y envía la invitación por mensaje a quien su privacidad no deja agregar.
+- **`chat.leave()`**: sale del grupo conservando el chat y sus mensajes.
+- **Eventos de motivo**, junto a `message:updated` y `chat:updated`: `message:edited`, `message:pinned`, `message:unpinned`, `message:voted` (votante y nombres de las opciones), `message:responded` (respuesta e invitados) y `chat:changed` con `name`, `description`, `photo`, `announce`, `restrict`, `ephemeral`, `unread` o `cleared`.
+- **vCard en texto**: `vcard()` acepta el texto de una vCard y lo envía tal cual, con el nombre de su `FN`; `VCard.contacts[]` expone `email`.
+- **Silencio para siempre**: `chat.muted(true)`; se lee como la fecha más lejana de `Date`, también cuando se puso desde el teléfono.
+- **Reacciones a estados ajenos**: `feed.reactions(emoji)` reacciona y `''` retira; `feed.reactions()` las lee.
+- Se exportan los tipos `ChatChange`, `Receipt` e `Invitation`.
+
+### Changed
+
+- **El historial se guarda en silencio**: los mensajes de `messaging-history.set` ya no emiten `message:created` ni `message:forwarded`.
+- **El media no se descarga al llegar**, ni en mensajes ni en estados: `content()` lo descarga la primera vez y lo guarda; `stream()` no cambia.
+- **Los marcadores de texto cifrado** («Message absent from node») ya no se guardan ni se anuncian; el mensaje reenviado se guarda bajo el chat del teléfono aunque llegue sin `remoteJidAlt`.
+- **`connect()` usa la versión de WhatsApp Web** que publica web.whatsapp.com y, si no responde, la de baileys.
+
 ## [9.0.0] - 2026-09-27
 
 ### Breaking

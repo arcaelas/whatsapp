@@ -33,7 +33,7 @@ La opción `engine` es **obligatoria**. Todos los demás campos son opcionales.
 | `method`    | `'qr' \| 'otp'`                                            | `'otp'`     | Elige el canal de vinculación **solo cuando hay `phone`**. Sin `phone` se ignora, porque el PIN no puede pedirse sin número.         |
 | `autoclean` | `boolean`                                                  | `true`      | En un `loggedOut` remoto, limpia todo el motor. Con `false` solo se elimina `/session/creds` (se conserva el historial).             |
 | `reconnect` | `boolean \| number \| { max?: number; interval?: number }` | `true`      | Política de autoreconexión para cierres no-`loggedOut`. `interval` está en segundos. `true` reintenta por siempre cada 60s.          |
-| `sync`      | `boolean`                                                  | `false`     | Descarga el **historial de mensajes** al vincular. Contactos, credenciales, LID mappings y tctokens se sincronizan siempre, sin importar esta bandera. |
+| `sync`      | `boolean`                                                  | `false`     | Descarga el **historial de mensajes** al vincular. Contactos, credenciales, LID mappings y tctokens se sincronizan siempre, sin importar esta bandera. El historial se guarda sin `message:created` y su media se descarga al pedir `content()`. |
 | `device`    | `string`                                                   | `'Chrome'`  | Nombre con el que esta sesión aparece en *Dispositivos vinculados* del teléfono. Con varias sesiones en una cuenta es lo único que permite distinguirlas. Evita `'Desktop'` junto con `sync: true`: baileys 7.0.0-rc14 anuncia entonces la plataforma `WIN32`, ya retirada, y WhatsApp cierra el handshake con 428 antes del QR. |
 | `debug`     | `'silent' \| 'fatal' \| 'error' \| 'warn' \| 'info' \| 'debug' \| 'trace'` | `'silent'` | Nivel del log interno de baileys. `Farewell` da el código del cierre; el intercambio que llevó hasta él solo aparece en `debug` o `trace`. |
 
@@ -74,6 +74,7 @@ wa.Feed / wa.Catalog / wa.Product    // estados, catálogos y productos, publica
 await wa.me()                        // el Contact propio, o null durante el pairing
 
 await wa.connect(callback)           // el callback recibe el PIN (string) o el QR (Buffer PNG)
+await wa.close({ silent? })          // cuelga y deja de reconectar sin desvincular
 await wa.disconnect({ silent?, destroy? })   // desvincula el dispositivo del teléfono
 
 wa.on(event, handler)                // devuelve la función para desuscribirse
@@ -113,6 +114,19 @@ La promesa resuelve cuando la sesión sincroniza y `connection === 'open'`. Rech
 `Error('Logged out')` ante `loggedOut`, o con `Error('Reconnect attempts exhausted (N)')` cuando se
 agota el presupuesto de reintentos.
 
+El socket se presenta con la versión de WhatsApp Web que publica web.whatsapp.com y, si no responde,
+con la que trae baileys.
+
+!!! info "Historial e `history:synced`"
+    Los mensajes que llegan con el historial se guardan con sus chats y contactos, pero no emiten
+    `message:created` ni `message:forwarded`. En cada conexión `history:synced` se emite una vez,
+    cuando terminan las notificaciones pendientes y —en la primera conexión tras vincular— el
+    historial reciente; los mensajes en vivo que llegan antes —los pendientes y los propios
+    incluidos— esperan en orden de llegada y se emiten justo después. Una reconexión sin historial se
+    abre al recibir las pendientes; sin ninguna señal la puerta se abre sola tras 30 s sin bloques de
+    historial ni mensajes pendientes. El historial completo (`sync: true`) que siga llegando después
+    se guarda igual, en silencio.
+
 ```typescript title="Conexión por QR (FileSystemEngine)" hl_lines="6 7 8"
 import { WhatsApp, FileSystemEngine } from '@arcaelas/whatsapp';
 import { writeFileSync } from 'node:fs';
@@ -136,6 +150,22 @@ const wa = new WhatsApp({
 await wa.connect((auth) => {
     console.log('Pair this code on your phone:', auth);
 });
+```
+
+### `close(options?)`
+
+```typescript
+close(options?: { silent?: boolean }): Promise<void>
+```
+
+Cuelga el socket y cancela cualquier reconexión pendiente **sin desvincular**: las credenciales
+quedan en el motor y el próximo `connect()` vuelve a abrir la misma sesión, sin emparejar. Los
+mensajes en vivo que la conexión todavía retenía se emiten al cerrar, sin `history:synced`. `silent`
+suprime el evento `disconnected` sólo para este cierre.
+
+```typescript title="Pausar y retomar la misma sesión"
+await wa.close();
+await wa.connect(() => null);   // sin emparejar: la sesión sigue vinculada
 ```
 
 ### `disconnect(options?)`

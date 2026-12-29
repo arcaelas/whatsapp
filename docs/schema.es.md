@@ -61,10 +61,12 @@ todos los drivers colapsan `//` y recortan los extremos.
 | `/chat/<cid>/message/<mid>`               | Timeline del mensaje: el `WAMessage` y cada evento posterior.                 |
 | `/chat/<cid>/message/<mid>/content`       | Binario del media (crudo, o `{ data: "<base64>" }`).                          |
 | `/chat/<cid>/message/<mid>/metadata`      | Metadatos del mensaje.                                                        |
+| `/chat/<cid>/message/<mid>/receipt/<jid>` | Acuse de un destinatario de un mensaje propio: el `{ userJid, receiptTimestamp, readTimestamp, playedTimestamp }` de baileys fusionado por persona. |
 | `/status/<id>`                            | Timeline del estado.                                                          |
 | `/status/<id>/content`                    | Binario del media del estado (crudo, o `{ data: "<base64>" }`).               |
 | `/status/<id>/metadata`                   | Metadatos del estado.                                                         |
 | `/status/<id>/audience`                   | Arreglo de JIDs a los que `Feed.create()` publicó el estado; el retiro va a ellos. |
+| `/status/<id>/receipt/<jid>`              | Acuse de una persona que vio un estado propio, con la misma forma que el del mensaje. |
 | `/lid/<lid>`                              | Mapa directo: LID → JID (string serializado).                                 |
 | `/lid/<pn>`                               | Mapa inverso: JID → LID (string serializado).                                 |
 | `/lid/<digits>_reverse`                   | Fallback legado que lee el resolver de JIDs; solo lo escribían versiones antiguas. |
@@ -94,6 +96,7 @@ todos los drivers colapsan `//` y recortan los extremos.
 | `/chat/<cid>`                     | `conversationTimestamp` × 1000: la última actividad, en epoch ms (la hora de escritura mientras no lo tenga). |
 | `/chat/<cid>/message/<mid>`       | `messageTimestamp` × 1000 (epoch ms).                                                  |
 | `/status/<id>`                    | `messageTimestamp` × 1000 (epoch ms).                                                  |
+| `…/receipt/<jid>`                 | La hora más reciente del acuse × 1000 (epoch ms): el más reciente primero.             |
 | `/catalog/<jid>/collection/<id>`  | Su posición en la descarga: la primera colección devuelta recibe el score más alto.    |
 | Todo lo demás                     | Ninguno — el driver cae en la hora de escritura.                                       |
 
@@ -205,7 +208,7 @@ interface Chat {                             // Chat de baileys
     description?: string | null;             // descripción del grupo
     archived?: boolean | null;
     pinned?: number | null;                  // timestamp del pin; null/ausente = sin fijar
-    muteEndTime?: number | null;             // epoch ms; <= Date.now() significa sin silenciar
+    muteEndTime?: number | null;             // epoch ms; <= Date.now() significa sin silenciar; -1 es para siempre
     unreadCount?: number | null;
     conversationTimestamp?: number | null;   // epoch en segundos de la última actividad: ordena la lista
     pnJid?: string | null;                   // JID de teléfono del chat, cuando se conoce
@@ -332,8 +335,8 @@ Los demás tipos no guardan nada aquí: `content()` deriva su contenido del time
 | `image` / `video` / `audio` / `sticker` / `document` | Los bytes descifrados        | Los bytes guardados, o una descarga nueva.                              |
 
 !!! info "El binario se escribe una sola vez"
-    El binario se escribe en la primera entrega del mensaje, o cuando la librería lo envía, y solo
-    cuando hay bytes que guardar. `Message.content()` lo devuelve; cuando falta, lo descarga —pidiéndole
+    El binario se escribe cuando la librería lo envía, o en el primer `content()` de un mensaje
+    recibido: el media recibido no se descarga al llegar. `Message.content()` lo devuelve; cuando falta, lo descarga —pidiéndole
     a WhatsApp que lo reenvíe si caducó—, lo guarda y lo devuelve, y lanza si no se puede descargar.
     `Message.stream()` entrega el guardado o la descarga mientras llega, sin acumularla ni guardarla.
 

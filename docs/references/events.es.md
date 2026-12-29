@@ -47,6 +47,7 @@ off();
 | `connected`     | `[wa]`               | El socket alcanza `connection === 'open'` y la sesión está lista.             |
 | `disconnected`  | `[wa, farewell]`     | Ocurre un cierre no transitorio después de que la sesión estuvo en línea (la limpieza del motor ya terminó cuando se dispara). `farewell` dice por qué: `{ code, reason, expired, detail }`. |
 | `error`         | `[error, wa]`        | Un fallo que no tumba la conexión pero que el consumidor necesita conocer, como `ERR_OTP_EXPIRED` (la propiedad `code` lleva el identificador). |
+| `history:synced` | `[wa]`             | Una vez por conexión, cuando terminan las notificaciones pendientes y —en la primera conexión tras vincular— el historial reciente. Los mensajes del historial se guardan sin `message:created`; los mensajes en vivo que llegaron antes de este evento quedaron retenidos en orden de llegada y se emiten justo después. Sin ninguna señal se dispara solo tras 30 s sin bloques de historial ni mensajes pendientes. |
 
 !!! info "Los cierres transitorios son silenciosos"
     El `restartRequired` (estado `515`) que exige el protocolo justo tras el sync inicial **no**
@@ -92,13 +93,16 @@ wa.on('contact:created', async (contact, chat, client) => {
 | `chat:unpinned`    | `[chat, wa]`     | El chat pasa de fijado a no fijado.                                                        |
 | `chat:archived`    | `[chat, wa]`     | El chat pasa de no archivado a archivado.                                                  |
 | `chat:unarchived`  | `[chat, wa]`     | El chat pasa de archivado a no archivado.                                                  |
-| `chat:muted`       | `[chat, wa]`     | El chat pasa de no silenciado a silenciado: un `muteEndTime` en el futuro.                 |
+| `chat:muted`       | `[chat, wa]`     | El chat pasa de no silenciado a silenciado: un `muteEndTime` en el futuro, o `-1` (siempre). |
 | `chat:unmuted`     | `[chat, wa]`     | El chat pasa de silenciado a no silenciado: `muteEndTime` limpio o en el pasado.           |
 | `chat:updated`     | `[chat, wa]`     | Un grupo cambió de nombre o de descripción.                                                |
 | `chat:joined`      | `[chat, contacts, wa]` | Entraron personas a un grupo — invitadas, agregadas o por enlace. `contacts` dice quiénes. |
 | `chat:left`        | `[chat, contacts, wa]` | Personas salieron de un grupo o fueron expulsadas, la cuenta incluida.                |
 | `chat:promoted`    | `[chat, contacts, wa]` | Personas pasaron a administrar el grupo.                                              |
 | `chat:demoted`     | `[chat, contacts, wa]` | Personas dejaron de administrar el grupo.                                             |
+| `chat:presence`    | `[chat, contact, action, wa]` | Como `contact:presence`, con el chat donde ocurre: el 1:1 del contacto, o el grupo donde un participante escribe o graba. La presencia de un grupo llega cuando se suscribe con `chat.sub()`. |
+| `chat:changed`     | `[chat, change, wa]` | Dice qué cambió, junto a `chat:updated`: `name`, `description`, `photo`, `announce`, `restrict`, `ephemeral`, `unread` (marcado como leído o no leído, no la llegada de mensajes) o `cleared` (sólo desde `chat.clear()`: baileys no informa el vaciado hecho desde el teléfono). `photo`, `announce` y `restrict` llegan con el aviso de WhatsApp, también en los cambios propios. |
+| `chat:invited`     | `[chat, inviter, invitation, wa]` | Un mensaje trae una invitación a un grupo. `invitation` es `{ code, expires_at, message }`; `wa.Chat.join(invitation.message)` la acepta. Los mensajes del historial no lo emiten. |
 
 Los seis eventos de fijado, archivado y silencio salen solo cuando el valor cambia de verdad: un
 cambio hecho con `chat.pinned()`, `chat.archived()` o `chat.muted()` los emite en cuanto WhatsApp lo
@@ -127,6 +131,12 @@ wa.on('chat:promoted',   (chat, people) => console.log(people.map((who) => who.n
 | `message:unstarred`  | `[message, chat, wa]`           | Un mensaje deja de estar destacado.                                                 |
 | `message:forwarded`  | `[message, chat, wa]`           | Un mensaje recién almacenado llegó reenviado (`forward()` es `true`) (se emite justo después de `message:created`). |
 | `message:seen`       | `[message, chat, wa]`           | Se observa un receipt de lectura o reproducción del mensaje.                        |
+| `message:edited`     | `[message, chat, wa]`           | Una edición cambió el texto o el pie de un mensaje (junto a `message:updated`).     |
+| `message:pinned`     | `[message, chat, wa]`           | Un mensaje se fija en el chat (junto a `message:updated`).                          |
+| `message:unpinned`   | `[message, chat, wa]`           | Un mensaje se suelta (junto a `message:updated`).                                   |
+| `message:voted`      | `[message, chat, voter, options, wa]` | Se descifra un voto de encuesta. `options` lleva los nombres de las opciones elegidas; una lista vacía retira el voto anterior. Cada voto se emite una vez. |
+| `message:responded`  | `[message, chat, contact, response, guests, wa]` | Se descifra la respuesta a un evento: `response` es `'yes'`, `'no'` o `'maybe'` y `guests` los acompañantes. |
+| `message:receipt`    | `[message, chat, contact, status, wa]` | Un destinatario de un mensaje propio alcanza un nivel nuevo: `status` es `'delivered'`, `'read'` o `'played'`. En los grupos WhatsApp manda la reproducción como lectura. Los acuses de los demás dispositivos propios no cuentan. |
 
 ```typescript title="Bot que responde a las menciones" hl_lines="2"
 wa.on('message:created', async (msg, chat) => {
@@ -154,6 +164,7 @@ wa.on('message:reacted', (msg, chat, emoji, who) => {
 | `feed:created` | `[feed, wa]`   | Llega un estado, o publicas uno con `Feed.create()`.                 |
 | `feed:updated` | `[feed, wa]`   | El estado se marca como visto, por `seen(true)` o por un read receipt, o alguien reacciona a él. |
 | `feed:deleted` | `[feed, wa]`   | El autor revoca el estado.                                       |
+| `feed:viewed`  | `[feed, contact, wa]` | Alguien ve un estado propio por primera vez; `contact` dice quién.  |
 
 Los estados nunca emiten `message:*`, y su payload **no lleva chat**. Ver [Feed](feed.es.md).
 
@@ -196,9 +207,9 @@ import { WhatsApp, FileSystemEngine } from '@arcaelas/whatsapp';
 const wa = new WhatsApp({ engine: new FileSystemEngine('./data/wa') });
 
 const events = [
-    'connected', 'disconnected', 'error',
+    'connected', 'disconnected', 'error', 'history:synced',
     'contact:created', 'contact:updated', 'contact:deleted', 'contact:presence',
-    'chat:created', 'chat:updated', 'chat:deleted',
+    'chat:created', 'chat:updated', 'chat:deleted', 'chat:presence', 'chat:changed', 'chat:invited',
     'chat:joined', 'chat:left', 'chat:promoted', 'chat:demoted',
     'chat:pinned', 'chat:unpinned',
     'chat:archived', 'chat:unarchived',
@@ -206,8 +217,9 @@ const events = [
     'message:created', 'message:updated', 'message:deleted',
     'message:reacted',
     'message:starred', 'message:unstarred',
-    'message:forwarded', 'message:seen',
-    'feed:created', 'feed:updated', 'feed:deleted',
+    'message:forwarded', 'message:seen', 'message:receipt',
+    'message:edited', 'message:pinned', 'message:unpinned', 'message:voted', 'message:responded',
+    'feed:created', 'feed:updated', 'feed:deleted', 'feed:viewed',
     'catalog:updated',
 ] as const;
 

@@ -200,7 +200,7 @@ A few client options worth knowing about:
 - **`method`** *(default `'otp'`)* — only meaningful together with `phone`: switch it to `'qr'` to get the QR even when a number is configured.
 - **`autoclean`** *(default `true`)* — on a remote `loggedOut`, clears the entire engine so the next `connect()` starts from a clean slate. Set to `false` to preserve chat/message history and only drop credentials.
 - **`reconnect`** *(default `true`)* — accepts a boolean, a number of max attempts, or `{ max, interval }` (interval in seconds, default 60). Transient closes triggered by the protocol do not consume retry budget.
-- **`sync`** *(default `false`)* — set it to `true` to download the full message history on link, media included; contacts, credentials and LID mappings are synced either way.
+- **`sync`** *(default `false`)* — set it to `true` to download the full message history on link —stored without `message:created`, its media downloaded on `content()`—; contacts, credentials and LID mappings are synced either way.
 - **`device`** *(default `'Chrome'`)* — the name this session shows under *Linked devices*; name each session when an account holds several.
 - **`debug`** *(default `'silent'`)* — the level of baileys' internal log, up to `'trace'`, for when a remote close needs diagnosing.
 
