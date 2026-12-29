@@ -9,8 +9,9 @@
 import {
     Browsers,
     DisconnectReason,
-    downloadMediaMessage,
     fetchLatestBaileysVersion,
+    fetchLatestWaWebVersion,
+    getAggregateVotesInPollMessage,
     getContentType,
     initAuthCreds,
     jidNormalizedUser,
@@ -30,9 +31,9 @@ import { EventEmitter } from 'node:events';
 import pino from 'pino';
 import QRCode from 'qrcode';
 import catalog, { product, type Catalog } from '~/lib/catalog';
-import chat, { type Chat } from '~/lib/chat';
+import chat, { type Chat, type ChatChange } from '~/lib/chat';
 import contact, { type Contact } from '~/lib/contact';
-import message, { type Message, type Raw } from '~/lib/message';
+import message, { type Message, type Raw, type Receipt } from '~/lib/message';
 import feed, { type Feed } from '~/lib/feed';
 import { internal } from '~/lib/sender';
 import { append, deliver, delivery, deserialize, jid_of, serialize, type Engine } from '~/lib/store';
@@ -97,8 +98,15 @@ export interface WatchEvent<N extends string, P> {
 /** Sesión que liga cada entidad: el cliente, su motor y el socket vivo. / Session binding every entity: the client, its engine and the live socket. */
 export type Instance = { wa: WhatsApp; engine: Engine; socket: WASocket };
 
-
-
+/** Invitación a un grupo recibida por mensaje; `wa.Chat.join(message)` la acepta. / Group invitation received by message; `wa.Chat.join(message)` accepts it. */
+export interface Invitation {
+    /** Código de la invitación. / Invitation code. */
+    code: string;
+    /** Vencimiento en ISO, o null si no vence. / Expiration as ISO, or null when it does not expire. */
+    expires_at: string | null;
+    /** Mensaje que la trajo. / Message that brought it. */
+    message: Message;
+}
 
 interface Options {
     /** Motor de almacenamiento. / Storage engine. */
@@ -135,10 +143,14 @@ interface EventMap {
     connected: [WhatsApp];
     disconnected: [WhatsApp, Farewell];
     error: [Error & { code?: string }, WhatsApp];
+    'history:synced': [WhatsApp];
     'contact:created': [Contact, Chat, WhatsApp];
     'contact:updated': [Contact, Chat, WhatsApp];
     'contact:deleted': [Contact, WhatsApp];
     'contact:presence': [Contact, Presence, WhatsApp];
+    'chat:presence': [Chat, Contact, Presence, WhatsApp];
+    'chat:changed': [Chat, ChatChange, WhatsApp];
+    'chat:invited': [Chat, Contact, Invitation, WhatsApp];
     'chat:created': [Chat, WhatsApp];
     'chat:deleted': [Chat, WhatsApp];
     'chat:pinned': [Chat, WhatsApp];
@@ -160,9 +172,16 @@ interface EventMap {
     'message:unstarred': [Message, Chat, WhatsApp];
     'message:forwarded': [Message, Chat, WhatsApp];
     'message:seen': [Message, Chat, WhatsApp];
+    'message:receipt': [Message, Chat, Contact, Receipt['status'], WhatsApp];
+    'message:edited': [Message, Chat, WhatsApp];
+    'message:pinned': [Message, Chat, WhatsApp];
+    'message:unpinned': [Message, Chat, WhatsApp];
+    'message:voted': [Message, Chat, Contact, string[], WhatsApp];
+    'message:responded': [Message, Chat, Contact, 'yes' | 'no' | 'maybe', number, WhatsApp];
     'feed:created': [Feed, WhatsApp];
     'feed:updated': [Feed, WhatsApp];
     'feed:deleted': [Feed, WhatsApp];
+    'feed:viewed': [Feed, Contact, WhatsApp];
     'catalog:updated': [Catalog, WhatsApp];
 }
 
@@ -228,9 +247,11 @@ export default class WhatsApp {
 
     /**
      * Abre la sesión y resuelve al quedar conectada. Mientras no está vinculada, la serie de QR que
-     * vence abre otra al instante y el PIN se sigue renovando con el mismo código.
+     * vence abre otra al instante y el PIN se sigue renovando con el mismo código. Anuncia la versión
+     * de WhatsApp Web que publica web.whatsapp.com, o la de baileys si no responde.
      * Opens the session and resolves once connected. While unlinked, a QR series that expires opens
-     * another right away and the PIN keeps being renewed with the same code.
+     * another right away and the PIN keeps being renewed with the same code. It announces the
+     * WhatsApp Web version web.whatsapp.com publishes, or baileys' one when it does not answer.
      *
      * @param callback - Recibe el QR como PNG o el PIN como texto / Receives the QR as a PNG or the PIN as text
      */
@@ -246,7 +267,7 @@ export default class WhatsApp {
         let timer: ReturnType<typeof setTimeout> | null = null;
         let chain: Promise<unknown> = Promise.resolve();
         await this.#close?.(true);
-        const { version } = await fetchLatestBaileysVersion();
+        const { version } = await fetchLatestWaWebVersion().then((found) => (found.isLatest ? found : fetchLatestBaileysVersion()));
 
         return new Promise<void>((resolve, reject) => {
             const start = async (): Promise<void> => {
@@ -342,6 +363,54 @@ export default class WhatsApp {
                 const people = (ids: (string | null | undefined)[]) => Promise.all(ids.filter((id): id is string => Boolean(id)).map(card));
 
                 /**
+                 * Puerta de la conexión: los avisos de los mensajes en vivo —`message:created`,
+                 * `message:forwarded` y `chat:invited`— esperan en orden de llegada a que terminen las
+                 * notificaciones pendientes y el historial, y salen justo después de `history:synced`; el
+                 * historial se guarda sin esos avisos. Sólo la primera conexión tras vincular espera
+                 * historial: termina con el último bloque RECENT (`progress` 100) o cuando baileys deja de
+                 * esperarlo; una reconexión se abre al recibir las pendientes. Sin señal se abre sola tras
+                 * 30 s sin bloques de historial ni mensajes pendientes, y un socket que se cierra avisa
+                 * lo retenido sin emitir `history:synced`.
+                 * Connection gate: the notices of live messages —`message:created`, `message:forwarded`
+                 * and `chat:invited`— wait in arrival order until the pending notifications and the
+                 * history are done, and go out right after `history:synced`; the history is stored without
+                 * those notices. Only the first connection after linking waits for history: it ends with
+                 * the last RECENT chunk (`progress` 100) or when baileys stops waiting for it; a
+                 * reconnection opens on receiving the pending ones. Without a signal it opens by itself
+                 * after 30 s without history chunks nor pending messages, and a socket that closes
+                 * announces what it held without emitting `history:synced`.
+                 */
+                const gate = { offline: false, history: false, syncing: false, synced: false, timer: undefined as ReturnType<typeof setTimeout> | undefined, held: [] as (() => void)[] };
+                /** Mensajes y fichas que llegaron con el historial: se guardan sin anunciarse. / Messages and cards that arrived with the history: stored without being announced. */
+                const archive = new WeakSet<object>();
+                const release = (reason: 'signal' | 'timeout' | 'close') => {
+                    chain = chain.then(() => {
+                        if (!gate.synced && (reason !== 'signal' || (gate.offline && gate.history))) {
+                            gate.synced = true;
+                            clearTimeout(gate.timer);
+                            if (reason !== 'close') this.emit('history:synced', this);
+                            gate.held.splice(0).forEach((announce) => announce());
+                        }
+                    }).catch(() => null);
+                };
+                const arm = () => {
+                    clearTimeout(gate.timer);
+                    if (!gate.synced) gate.timer = setTimeout(() => release('timeout'), 30_000).unref();
+                };
+                /**
+                 * Opciones que eligió un voto, por nombre; un voto vacío retira el anterior.
+                 * Options a vote chose, by name; an empty vote withdraws the previous one.
+                 */
+                const choices = (origin: WAMessage, update: proto.IPollUpdate) => getAggregateVotesInPollMessage({
+                    message: normalizeMessageContent(origin.message) ?? undefined,
+                    pollUpdates: [{ ...update, vote: { ...update.vote, selectedOptions: (update.vote?.selectedOptions ?? []).map((option) => Buffer.from(option)) } }],
+                }).filter((entry) => entry.voters.length).map((entry) => entry.name);
+                /** JID de quien envió el mensaje de la llave: el teléfono cuando se conoce. / JID of whoever sent the key's message: the phone when known. */
+                const actor = (key: WAMessageKey) => jidNormalizedUser(key.fromMe ? (socket.user?.id ?? '') : (pn(key.participant, key.participantAlt, key.remoteJid, key.remoteJidAlt) ?? key.participant ?? key.remoteJid ?? ''));
+                /** true si el timeline ya tiene descifrado el voto o la respuesta con ese id. / true when the timeline already holds the vote or response with that id decrypted. */
+                const tallied = (timeline: Raw[], id: string | null | undefined) => timeline.some((raw) => 'update' in raw && [...(raw.update.pollUpdates ?? []).map((entry) => entry.pollUpdateMessageKey?.id), ...(raw.update.eventResponses ?? []).map((entry) => entry.eventResponseMessageKey?.id)].includes(id));
+
+                /**
                  * Vuelca sobre el teléfono lo guardado bajo el LID —ficha, chat y mensajes con su binario
                  * y su metadata— y borra el duplicado; lo que ya tenía el teléfono manda.
                  * Pours whatever was stored under the LID —card, chat and messages with their binary and
@@ -379,9 +448,13 @@ export default class WhatsApp {
                 };
                 socket.ev.on('creds.update', (update) => {
                     if (update.me) mirror();
+                    if (update.accountSyncCounter && !gate.syncing) {
+                        gate.history = true;
+                        release('signal');
+                    }
                     return queued(locks, '/session/creds', () => engine.set('/session/creds', serialize(creds)));
                 });
-                socket.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+                socket.ev.on('connection.update', async ({ connection, lastDisconnect, qr, receivedPendingNotifications }) => {
                     const code = (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
                     const pairing = creds.account === undefined;
                     const transient = code === DisconnectReason.restartRequired || (pairing && code === DisconnectReason.timedOut);
@@ -398,9 +471,15 @@ export default class WhatsApp {
                             }
                         } else await callback(await QRCode.toBuffer(qr, { type: 'png', margin: 2 }));
                     }
+                    if (receivedPendingNotifications) {
+                        gate.offline = true;
+                        gate.history ||= creds.accountSyncCounter > 0 && !gate.syncing;
+                        release('signal');
+                    }
                     if (connection === 'open') {
                         state.connected = true;
                         state.retries = 0;
+                        arm();
                         mirror();
                         chain = chain.then(async () => {
                             const blocked = await socket.fetchBlocklist().catch(() => null);
@@ -421,6 +500,7 @@ export default class WhatsApp {
                         resolve();
                     }
                     if (connection === 'close') {
+                        release('close');
                         const farewell: Farewell = {
                             code: code ?? null,
                             reason: Object.entries(DisconnectReason).find(([, value]) => value === code)?.[0] ?? 'unknown',
@@ -450,15 +530,36 @@ export default class WhatsApp {
                         }
                     }
                 });
-                socket.ev.on('messaging-history.set', ({ chats, contacts, messages }) => {
+                socket.ev.on('messaging-history.set', ({ chats, contacts, messages, syncType, progress }) => {
+                    gate.syncing = true;
+                    arm();
+                    [...messages, ...contacts].forEach((row) => archive.add(row));
                     socket.ev.emit('contacts.upsert', contacts);
                     socket.ev.emit('chats.upsert', chats);
                     socket.ev.emit('messages.upsert', { messages, type: 'append' });
+                    if (syncType === proto.HistorySync.HistorySyncType.RECENT && progress === 100) {
+                        gate.history = true;
+                        release('signal');
+                    }
                 });
+                /**
+                 * Fichas que llegan o cambian. Una acción de agenda sin nombre —la que deja
+                 * `removeContact`, desde el teléfono o desde `contact.rename(null)`— es una baja de la
+                 * agenda: se aplica igual en los dos sentidos y no crea la ficha si no existía. Las
+                 * fichas del historial sin nombre no son bajas.
+                 * Cards that arrive or change. An address-book action without a name —the one
+                 * `removeContact` leaves, from the phone or from `contact.rename(null)`— is a removal
+                 * from the address book: it is applied the same way in both directions and does not
+                 * create the card when missing. History cards without a name are not removals.
+                 */
                 socket.ev.on('contacts.upsert', (rows) => {
                     chain = chain.then(async () => {
                         for (const row of rows) {
                             const id = await canonical(row.id);
+                            if ('username' in row && !row.name && !row.username && !archive.has(row)) {
+                                await this.Contact[internal].forget(id);
+                                continue;
+                            }
                             const lid = row.lid ?? (row.id.endsWith('@lid') ? row.id : undefined);
                             const { current, doc, changed } = await patch<ContactRaw>(`/contact/${id}`, { ...row, lid, phoneNumber: pn(id, row.phoneNumber) }, true);
                             if (changed) {
@@ -478,6 +579,14 @@ export default class WhatsApp {
                                 await remember(doc.lid, id);
                                 this.emit('contact:updated', new this.Contact(doc), await room(id), this);
                             }
+                            if (id && row.imgUrl) {
+                                await Promise.all([`/chat/${id}/photo`, `/contact/${id}/photo`].map(async (path) => {
+                                    const stored = deserialize<{ url: string | null; at?: number }>(await engine.get(path));
+                                    if (stored) await engine.set(path, serialize({ ...stored, at: 0 }));
+                                }));
+                                const place = deserialize<ChatRaw & { id: string }>(await engine.get(`/chat/${id}`));
+                                if (place) this.emit('chat:changed', new this.Chat(place), 'photo', this);
+                            }
                         }
                     }).catch(() => null);
                 });
@@ -486,8 +595,12 @@ export default class WhatsApp {
                         for (const [participant, data] of Object.entries(presences)) {
                             const found = ({ available: 'online', unavailable: 'offline', composing: 'typing', recording: 'recording', paused: 'online' } as Record<string, Presence | undefined>)[data.lastKnownPresence];
                             const who = found ? await canonical(participant || id) : '';
-                            if (found && who) await patch<ContactRaw & { lastSeen?: number; presence?: Presence }>(`/contact/${who}`, { presence: found, lastSeen: data.lastSeen ?? undefined }, false);
-                            if (found && who) this.emit('contact:presence', await card(who), found, this);
+                            if (found && who) {
+                                await patch<ContactRaw & { lastSeen?: number; presence?: Presence }>(`/contact/${who}`, { presence: found, lastSeen: data.lastSeen ?? undefined }, false);
+                                const person = await card(who);
+                                this.emit('contact:presence', person, found, this);
+                                if (!who.endsWith('@g.us')) this.emit('chat:presence', await room(await canonical(id)), person, found, this);
+                            }
                         }
                     }).catch(() => null);
                 });
@@ -506,14 +619,30 @@ export default class WhatsApp {
                         for (const row of rows) {
                             const { current, doc, changed } = await patch<ChatRaw>(`/chat/${row.id}`, { id: row.id, name: row.subject || undefined, description: row.desc }, true);
                             if (changed) this.emit(current ? 'chat:updated' : 'chat:created', new this.Chat(doc), this);
+                            for (const change of (['name', 'description'] as const).filter((field) => current && doc[field] !== current[field])) this.emit('chat:changed', new this.Chat(doc), change, this);
                         }
                     }).catch(() => null);
                 });
+                /**
+                 * Cambio de un grupo: nombre y descripción se guardan y avisan `chat:updated`; además,
+                 * `chat:changed` dice qué cambió. Quién envía y quién edita la info sólo se avisan cuando
+                 * llegan como aviso de cambio —una fila sin `participants`—, no en la lectura completa
+                 * de los grupos.
+                 * Group change: name and description are stored and notify `chat:updated`; besides,
+                 * `chat:changed` tells what changed. Who sends and who edits the info are only reported
+                 * when they arrive as a change notice —a row without `participants`—, not in the full
+                 * read of the groups.
+                 */
                 socket.ev.on('groups.update', (rows) => {
                     chain = chain.then(async () => {
                         for (const row of rows) {
-                            const { doc, changed } = row.id ? await patch<ChatRaw>(`/chat/${row.id}`, { id: row.id, name: row.subject || undefined, description: row.desc }, true) : { doc: null, changed: false };
+                            const { current, doc, changed } = row.id ? await patch<ChatRaw>(`/chat/${row.id}`, { id: row.id, name: row.subject || undefined, description: row.desc }, true) : { current: null, doc: null, changed: false };
                             if (doc && changed) this.emit('chat:updated', new this.Chat(doc), this);
+                            const changes = [
+                                ...(['name', 'description'] as const).filter((field) => current && doc && doc[field] !== current[field]),
+                                ...(['announce', 'restrict'] as const).filter((field) => row.participants === undefined && row[field] !== undefined),
+                            ];
+                            if (doc) changes.forEach((change) => this.emit('chat:changed', new this.Chat(doc), change, this));
                         }
                     }).catch(() => null);
                 });
@@ -546,13 +675,19 @@ export default class WhatsApp {
                             const { doc, changed } = id ? await patch<ChatRaw>(`/chat/${id}`, { ...row, pnJid: pn(id, row.pnJid), unreadCount: unread, conversationTimestamp: at || undefined }, true) : { doc: null, changed: false };
                             if (id && 'pinned' in row) await mark('/pinned', id, Boolean(toNumber(row.pinned)));
                             if (doc && changed) {
-                                const muted = toNumber(doc.muteEndTime) > Date.now();
+                                const muted = (raw: Partial<ChatRaw> | null) => toNumber(raw?.muteEndTime) === -1 || toNumber(raw?.muteEndTime) > Date.now();
                                 const events = [
                                     'pinned' in row && Boolean(toNumber(row.pinned)) !== Boolean(toNumber(current?.pinned)) && (toNumber(row.pinned) ? 'chat:pinned' : 'chat:unpinned'),
                                     row.archived != null && Boolean(row.archived) !== Boolean(current?.archived) && (row.archived ? 'chat:archived' : 'chat:unarchived'),
-                                    'muteEndTime' in row && muted !== toNumber(current?.muteEndTime) > Date.now() && (muted ? 'chat:muted' : 'chat:unmuted'),
+                                    'muteEndTime' in row && muted(doc) !== muted(current) && (muted(doc) ? 'chat:muted' : 'chat:unmuted'),
                                 ].filter((event): event is 'chat:pinned' => Boolean(event));
+                                const changes = current ? [
+                                    ...(['name', 'description'] as const).filter((field) => field in row && doc[field] !== current[field]),
+                                    'ephemeralExpiration' in row && (doc.ephemeralExpiration ?? 0) !== (current.ephemeralExpiration ?? 0) && 'ephemeral',
+                                    typeof row.unreadCount === 'number' && row.unreadCount <= 0 && Boolean(doc.unreadCount) !== Boolean(current.unreadCount) && 'unread',
+                                ].filter((change): change is ChatChange => Boolean(change)) : [];
                                 events.forEach((event) => this.emit(event, new this.Chat(doc), this));
+                                changes.forEach((change) => this.emit('chat:changed', new this.Chat(doc), change, this));
                             }
                         }
                     }).catch(() => null);
@@ -567,9 +702,13 @@ export default class WhatsApp {
                         }
                     }).catch(() => null);
                 });
-                socket.ev.on('messages.upsert', ({ messages }) => {
+                socket.ev.on('messages.upsert', ({ messages, type }) => {
+                    const notified = messages.some((msg) => Boolean(normalizeMessageContent(msg.message)?.protocolMessage?.historySyncNotification));
+                    gate.syncing ||= notified;
+                    if (notified || type === 'append') arm();
                     chain = chain.then(async () => {
                         for (const msg of messages) {
+                            const placeholder = !msg.message && msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT;
                             const content = (normalizeMessageContent(msg.message) ?? {});
                             const kind = getContentType(content);
                             const protocol = content.protocolMessage;
@@ -581,7 +720,8 @@ export default class WhatsApp {
                                 : protocol?.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT || protocol?.type === proto.Message.ProtocolMessage.Type.REVOKE ? protocol.key
                                 : null;
                             const eventful = kind === 'reactionMessage' || kind === 'pinInChatMessage' || kind === 'pollUpdateMessage' || kind === 'encEventResponseMessage' || kind === 'protocolMessage';
-                            if (msg.key.remoteJid === 'status@broadcast' || target?.remoteJid === 'status@broadcast') await status(msg);
+                            if (placeholder) await Promise.all([[msg.key.remoteJid, msg.key.remoteJidAlt], [msg.key.participant, msg.key.participantAlt]].map((ids) => remember(ids.find((id) => id?.endsWith('@lid')), pn(...ids) ?? '')));
+                            else if (msg.key.remoteJid === 'status@broadcast' || target?.remoteJid === 'status@broadcast') await status(msg);
                             else if (eventful) await (target ? event(msg, target, cid) : null);
                             else await create(msg, cid);
                         }
@@ -590,9 +730,9 @@ export default class WhatsApp {
 
                 /**
                  * Estado de `status@broadcast`: una reacción se suma tal cual al timeline del estado, el
-                 * retiro lo borra y el resto abre su timeline con el binario del media.
+                 * retiro lo borra y el resto abre su timeline; el media se descarga al pedir `content()`.
                  * `status@broadcast` status: a reaction is appended as is to the status timeline, a revoke
-                 * deletes it and anything else opens its timeline with the media binary.
+                 * deletes it and anything else opens its timeline; the media is downloaded on `content()`.
                  *
                  * @param msg - Mensaje del estado, o reacción a uno / Status message, or a reaction to one
                  */
@@ -615,11 +755,7 @@ export default class WhatsApp {
                     } else if (author && msg.key.id && (media || kind === 'conversation' || kind === 'extendedTextMessage') && (await engine.get(`/status/${msg.key.id}`)) === null) {
                         const mapped = author !== jidNormalizedUser(msg.key.participant ?? '') && author !== jidNormalizedUser(msg.key.participantAlt ?? '');
                         const timeline: Raw[] = [msg, ...(mapped ? [{ lid: msg.key.participant!, pn: author }] : [])];
-                        const binary = media ? await downloadMediaMessage(msg, 'buffer', {}).catch(() => null) : null;
-                        await Promise.all([
-                            engine.set(`/status/${msg.key.id}`, serialize(timeline), toNumber(msg.messageTimestamp) * 1_000 || Date.now()),
-                            binary?.length && (engine.set_buffer?.(`/status/${msg.key.id}/content`, binary) ?? engine.set(`/status/${msg.key.id}/content`, serialize({ data: binary.toString('base64') }))),
-                        ]);
+                        await engine.set(`/status/${msg.key.id}`, serialize(timeline), toNumber(msg.messageTimestamp) * 1_000 || Date.now());
                         this.emit('feed:created', new this.Feed(timeline), this);
                     }
                 };
@@ -628,10 +764,14 @@ export default class WhatsApp {
                  * Mensaje que refiere a otro ya guardado —reacción, pin, voto, asistencia, edición o
                  * retiro—: se suma al timeline del referido tal como llegó; un voto o una asistencia se
                  * suma además descifrado, así la lectura no descifra, y si no se pudo se reintenta al leer.
+                 * Junto a `message:updated` avisa el motivo: edición, fijado, voto con sus opciones o
+                 * respuesta con sus acompañantes; un voto ya descifrado por baileys no se avisa dos veces.
                  * Message referring to an already stored one —reaction, pin, vote, attendance, edit or
                  * revoke—: it is appended to the referred one's timeline as it arrived; a vote or an
                  * attendance is also appended decrypted, so reads do not decrypt, and when it could not be
-                 * it is retried on read.
+                 * it is retried on read. Next to `message:updated` it tells the reason: edit, pin, vote
+                 * with its options or response with its guests; a vote baileys already decrypted is not
+                 * announced twice.
                  *
                  * @param msg - Mensaje que refiere / Referring message
                  * @param key - Llave del mensaje referido / Key of the referred message
@@ -645,16 +785,28 @@ export default class WhatsApp {
                     const timeline = found && known === false ? await append<Raw>(engine, found.path, decrypted ? [msg, decrypted] : [msg], toNumber((found.timeline[0] as WAMessage).messageTimestamp) * 1_000 || undefined) : null;
                     const instance = timeline ? new this.Message(timeline) : null;
                     const place = instance ? await instance.chat() : null;
-                    const reactor = msg.key.fromMe ? jidNormalizedUser(socket.user?.id ?? '') : jidNormalizedUser(pn(msg.key.participant, msg.key.participantAlt, msg.key.remoteJid, msg.key.remoteJidAlt) ?? msg.key.participant ?? msg.key.remoteJid ?? '');
-                    if (instance && place && content.reactionMessage) this.emit('message:reacted', instance, place, content.reactionMessage.text ?? '', await card(reactor), this);
-                    else if (instance && place) this.emit(content.protocolMessage?.type === proto.Message.ProtocolMessage.Type.REVOKE ? 'message:deleted' : 'message:updated', instance, place, this);
+                    const [vote] = decrypted?.update.pollUpdates ?? [];
+                    const [answer] = decrypted?.update.eventResponses ?? [];
+                    const response = ({ 1: 'yes', 2: 'no', 3: 'maybe' } as const)[answer?.eventResponseMessage?.response as 1 | 2 | 3];
+                    if (found && instance && place) {
+                        if (content.reactionMessage) this.emit('message:reacted', instance, place, content.reactionMessage.text ?? '', await card(actor(msg.key)), this);
+                        else this.emit(content.protocolMessage?.type === proto.Message.ProtocolMessage.Type.REVOKE ? 'message:deleted' : 'message:updated', instance, place, this);
+                        if (content.protocolMessage?.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT && new this.Message(found.timeline).caption() !== instance.caption()) this.emit('message:edited', instance, place, this);
+                        if (content.pinInChatMessage) this.emit(content.pinInChatMessage.type === proto.Message.PinInChatMessage.Type.PIN_FOR_ALL ? 'message:pinned' : 'message:unpinned', instance, place, this);
+                        if (vote && !tallied(found.timeline, msg.key.id)) this.emit('message:voted', instance, place, await card(actor(msg.key)), choices(found.timeline[0] as WAMessage, vote), this);
+                        if (response && !tallied(found.timeline, msg.key.id)) this.emit('message:responded', instance, place, await card(actor(msg.key)), response, answer?.eventResponseMessage?.extraGuestCount ?? 0, this);
+                    }
                 };
 
                 /**
                  * Mensaje nuevo: abre su timeline —con el mapeo del chat cuando la llave no trae el
-                 * teléfono—, descubre al autor, actualiza la actividad del chat y guarda el binario.
+                 * teléfono—, descubre al autor y actualiza la actividad del chat; el media se descarga al
+                 * pedir `content()`. El del historial no se avisa; el resto pasa por la puerta de la
+                 * conexión, con `chat:invited` cuando trae una invitación a un grupo.
                  * New message: opens its timeline —with the chat mapping when the key does not carry the
-                 * phone—, discovers the author, updates the chat activity and stores the binary.
+                 * phone—, discovers the author and updates the chat activity; the media is downloaded on
+                 * `content()`. History is not announced; the rest goes through the connection gate, with
+                 * `chat:invited` when it brings a group invitation.
                  *
                  * @param msg - Mensaje recibido o enviado desde otro dispositivo / Message received or sent from another device
                  * @param cid - Chat canónico / Canonical chat
@@ -669,14 +821,15 @@ export default class WhatsApp {
                         const who = instance.me ? jidNormalizedUser(socket.user?.id ?? '') : instance.from.endsWith('@g.us') ? '' : await canonical(instance.from);
                         const known = who ? deserialize<ContactRaw>(await engine.get(`/contact/${who}`)) : null;
                         const current = deserialize<ChatRaw>(await engine.get(`/chat/${cid}`));
-                        const binary = ['image', 'video', 'audio', 'document', 'sticker'].includes(instance.type) ? await downloadMediaMessage(msg, 'buffer', {}).catch(() => null) : null;
+                        const invite = msg.key.fromMe || archive.has(msg) ? null : normalizeMessageContent(msg.message)?.groupInviteMessage;
+                        const [group, inviter] = invite?.groupJid ? await Promise.all([
+                            engine.get(`/chat/${invite.groupJid}`).then((raw) => new this.Chat(deserialize<ChatRaw & { id: string }>(raw) ?? { id: invite.groupJid!, name: invite.groupName ?? undefined })),
+                            card(instance.from),
+                        ]) : [];
                         if (who && msg.pushName && (known?.name ?? known?.notify ?? known?.verifiedName) == null) {
                             socket.ev.emit('contacts.upsert', [{ id: who, lid: instance.me ? socket.user?.lid : [msg.key.participant, msg.key.participantAlt, msg.key.remoteJid, msg.key.remoteJidAlt].find((id) => id?.endsWith('@lid')) ?? undefined, notify: readable(msg.pushName) ?? undefined, verifiedName: msg.verifiedBizName ?? undefined }]);
                         }
-                        await Promise.all([
-                            engine.set(path, serialize(timeline), at),
-                            binary?.length && (engine.set_buffer?.(`${path}/content`, binary) ?? engine.set(`${path}/content`, serialize({ data: binary.toString('base64') }))),
-                        ]);
+                        await engine.set(path, serialize(timeline), at);
                         const { doc } = await patch<ChatRaw>(`/chat/${cid}`, {
                             id: cid,
                             pnJid: pn(cid),
@@ -685,8 +838,14 @@ export default class WhatsApp {
                         }, true);
                         const place = new this.Chat(doc);
                         if (current === null) this.emit('chat:created', place, this);
-                        this.emit('message:created', instance, place, this);
-                        if (instance.forward()) this.emit('message:forwarded', instance, place, this);
+                        if (!archive.has(msg)) {
+                            gate.held.push(() => {
+                                this.emit('message:created', instance, place, this);
+                                if (instance.forward()) this.emit('message:forwarded', instance, place, this);
+                                if (invite && group && inviter) this.emit('chat:invited', group, inviter, { code: invite.inviteCode ?? '', expires_at: toNumber(invite.inviteExpiration) ? new Date(toNumber(invite.inviteExpiration) * 1_000).toISOString() : null, message: instance }, this);
+                            });
+                        }
+                        if (gate.synced) gate.held.splice(0).forEach((announce) => announce());
                     }
                 };
 
@@ -699,9 +858,18 @@ export default class WhatsApp {
                             const [before, after] = found && timeline ? [new this.Message(found.timeline), new this.Message(timeline)] : [];
                             const place = after ? await after.chat() : null;
                             const view = (msg: Message) => serialize([msg.status, msg.caption(), msg.pinned(), msg.edited, msg instanceof this.Message.Poll ? msg.options : null, msg instanceof this.Message.Event ? msg.going : null]);
-                            if (before && after && place) {
+                            if (found && before && after && place) {
                                 if (view(before) !== view(after)) this.emit('message:updated', after, place, this);
                                 if (before.starred() !== after.starred()) this.emit(after.starred() ? 'message:starred' : 'message:unstarred', after, place, this);
+                                if (raw.update.message?.editedMessage && before.caption() !== after.caption()) this.emit('message:edited', after, place, this);
+                                for (const vote of (raw.update.pollUpdates ?? []).filter((entry) => entry.pollUpdateMessageKey && !tallied(found.timeline, entry.pollUpdateMessageKey.id))) {
+                                    this.emit('message:voted', after, place, await card(actor(vote.pollUpdateMessageKey!)), choices(found.timeline[0] as WAMessage, vote), this);
+                                }
+                                for (const entry of (raw.update.eventResponses ?? []).filter((item) => item.eventResponseMessageKey && !tallied(found.timeline, item.eventResponseMessageKey.id))) {
+                                    const { response, extraGuestCount } = (entry.eventResponseMessage ?? (entry as { response?: proto.Message.IEventResponseMessage }).response) ?? {};
+                                    const answer = ({ 1: 'yes', 2: 'no', 3: 'maybe' } as const)[response as 1 | 2 | 3];
+                                    if (answer) this.emit('message:responded', after, place, await card(actor(entry.eventResponseMessageKey!)), answer, extraGuestCount ?? 0, this);
+                                }
                             }
                         }
                     }).catch(() => null);
@@ -716,8 +884,19 @@ export default class WhatsApp {
                                 found ? deliver<Raw>(engine, found.path, raw, toNumber((found.timeline[0] as WAMessage).messageTimestamp) * 1_000 || undefined) : null,
                             ]);
                             const instance = found ? new this.Message(timeline ?? found.timeline) : null;
+                            const path = post?.length ? `/status/${raw.key.id}` : found?.path;
+                            const self = [socket.user?.id, socket.user?.lid].some((id) => id && jidNormalizedUser(id) === jidNormalizedUser(raw.receipt.userJid ?? undefined));
+                            const who = path && raw.receipt.userJid && self === false ? await canonical(jidNormalizedUser(raw.receipt.userJid)) : '';
+                            const previous = who ? deserialize<typeof raw.receipt>(await engine.get(`${path}/receipt/${who}`)) : null;
+                            const receipt = { ...previous, ...(Object.fromEntries(Object.entries(raw.receipt).filter(([, value]) => value != null)) as typeof raw.receipt), userJid: who };
+                            const [was, now] = [previous, receipt].map((entry) => (entry?.playedTimestamp ? 'played' : entry?.readTimestamp ? 'read' : entry?.receiptTimestamp ? 'delivered' : null));
+                            const read = raw.receipt.readTimestamp != null || raw.receipt.playedTimestamp != null;
+                            const place = instance && (read || (now && was !== now)) ? await instance.chat() : null;
+                            if (who && serialize(previous) !== serialize(receipt)) await engine.set(`${path}/receipt/${who}`, serialize(receipt), Math.max(...[receipt.receiptTimestamp, receipt.readTimestamp, receipt.playedTimestamp].map((at) => toNumber(at))) * 1_000 || undefined);
                             if (post?.length && viewed && new this.Feed(post).seen() === false && new this.Feed(viewed).seen()) this.emit('feed:updated', new this.Feed(viewed), this);
-                            if (instance && (raw.receipt.readTimestamp != null || raw.receipt.playedTimestamp != null)) this.emit('message:seen', instance, await instance.chat(), this);
+                            if (post?.length && who && (now === 'read' || now === 'played') && was !== 'read' && was !== 'played') this.emit('feed:viewed', new this.Feed(viewed ?? post), await card(who), this);
+                            if (instance && place && read) this.emit('message:seen', instance, place, this);
+                            if (instance && place && who && now && was !== now) this.emit('message:receipt', instance, place, await card(who), now, this);
                         }
                     }).catch(() => null);
                 });
@@ -740,6 +919,21 @@ export default class WhatsApp {
 
             start().catch(reject);
         });
+    }
+
+    /**
+     * Cuelga el socket y deja de reconectar sin desvincular: la sesión queda en el engine y
+     * `connect()` la vuelve a abrir. Lo que la puerta de la conexión retenía se avisa al cerrar.
+     * Hangs up the socket and stops reconnecting without unlinking: the session stays in the engine
+     * and `connect()` opens it again. Whatever the connection gate held is announced on close.
+     *
+     * @param options - `silent` calla el evento `disconnected` / `silent` mutes the `disconnected` event
+     * @example
+     * await wa.close();                          // cierra y conserva la vinculación
+     * await wa.connect(() => null);              // vuelve a abrir la misma sesión
+     */
+    async close(options: { silent?: boolean } = {}): Promise<void> {
+        await this.#close?.(options.silent === true);
     }
 
     /**

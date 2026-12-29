@@ -87,7 +87,7 @@ new WhatsApp({ engine, phone?, method?, autoclean?, reconnect?, sync?, device?, 
 | `method` | `'otp'` (default) o `'qr'`. **Solo aplica cuando hay `phone`**. |
 | `autoclean` | Al recibir `loggedOut`: `true` (default) vacía el motor; `false` borra solo las credenciales. |
 | `reconnect` | `true` (default) reintenta indefinidamente cada 60 s. Acepta `false`, un número de intentos o `{ max, interval }`. |
-| `sync` | Descarga el historial completo al vincular, media incluida (default `false`). |
+| `sync` | Descarga el historial completo al vincular (default `false`). El historial se guarda sin emitir `message:created` y su media se descarga al pedir `content()`. |
 | `device` | Nombre con el que la sesión aparece en *Dispositivos vinculados* (default `'Chrome'`). |
 | `debug` | Nivel del log interno de baileys, de `'silent'` (default) a `'trace'`. |
 
@@ -99,6 +99,7 @@ wa.Contact / wa.Chat / wa.Message / wa.Feed / wa.Catalog / wa.Product   // entid
 await wa.me()                 // el Contact propio, o null sin usuario
 
 await wa.connect(callback)    // callback recibe el PIN (string) o el QR (Buffer PNG)
+await wa.close({ silent? })   // cuelga y deja de reconectar sin desvincular; connect() la reabre
 await wa.disconnect({ silent?, destroy? })   // desvincula el dispositivo del teléfono
 
 wa.on(event, handler)         // devuelve la función para desuscribirse
@@ -109,11 +110,15 @@ wa.emit(event, ...args)
 
 Las entidades se publican en el primer `connect`, cuando el socket ya existe —antes no están definidas— y conservan su identidad entre reconexiones. El estado interno (socket, credenciales, reintentos) vive en el closure de `connect` — no hay nada que hurgar en la instancia.
 
-`disconnect()` cierra la sesión de verdad: desvincula el dispositivo del teléfono y borra las credenciales; el próximo `connect()` vuelve a vincular. Para apagar un proceso basta con salir: el socket muere con él y la sesión sobrevive.
+`disconnect()` cierra la sesión de verdad: desvincula el dispositivo del teléfono y borra las credenciales; el próximo `connect()` vuelve a vincular. `close()` sólo cuelga: deja de reconectar, conserva la vinculación y el mismo `connect()` la vuelve a abrir. Para apagar un proceso basta con salir: el socket muere con él y la sesión sobrevive.
+
+`connect()` se presenta con la versión de WhatsApp Web que publica web.whatsapp.com y, si no responde, con la que trae baileys.
+
+**Historial y `history:synced`** — los mensajes que llegan con el historial se guardan con sus chats y contactos, pero no emiten `message:created` ni `message:forwarded`. En cada conexión, `history:synced` se emite una vez cuando terminan las notificaciones pendientes y, en la primera conexión tras vincular, el historial reciente; los mensajes en vivo que llegan antes —los pendientes y los propios incluidos— esperan en orden de llegada y se emiten justo después. Una reconexión sin historial se abre al recibir las pendientes; sin ninguna señal, la puerta se abre sola tras 30 s sin bloques de historial ni mensajes pendientes. El historial completo (`sync: true`) que siga llegando después se guarda igual, en silencio.
 
 ### La cuenta: `wa.me()`
 
-La cuenta es un contacto más: `await wa.me()` devuelve el `Contact` propio (`me` es `true`), o `null` mientras no hay usuario. En él `rename()` cambia el nombre público; en otro contacto cambia el nombre de agenda, igual que `chat.name(value)` en su 1:1. `content(value)`, `photo(value)` y `online()` sólo funcionan en él; en otro contacto rechazan con `UNAUTHORIZED`.
+La cuenta es un contacto más: `await wa.me()` devuelve el `Contact` propio (`me` es `true`), o `null` mientras no hay usuario. En él `rename()` cambia el nombre público; en otro contacto cambia el nombre de agenda, igual que `chat.name(value)` en su 1:1, y `rename(null)` lo saca de la agenda. `content(value)`, `photo(value)` y `online()` sólo funcionan en él; en otro contacto rechazan con `UNAUTHORIZED`.
 
 ```ts
 const yo = await wa.me();
@@ -154,6 +159,7 @@ if (person) {
     await person.photo();          // foto de perfil, Buffer; vacío si no tiene o la oculta
     await person.content();        // biografía; se consulta a WhatsApp a lo sumo cada 24 h y se guarda en el engine
     await person.rename('Juan');   // nombre de agenda, igual que chat.name('Juan'); en wa.me(), el público
+    await person.rename(null);     // lo saca de la agenda, igual que si lo borra el teléfono; ficha, chat y mensajes se conservan
     await person.chat();
     await person.catalog();        // sus Catalog, uno por colección
     await person.metadata('edad', 18);   // { edad: 18 }; metadata('edad') → 18
@@ -176,7 +182,7 @@ if (chat) {
     chat.name()      // nombre del contacto o asunto del grupo
     chat.archived()  // boolean
     chat.pinned()    // boolean
-    chat.muted()     // fecha ISO hasta la que está silenciado, o null
+    chat.muted()     // fecha ISO hasta la que está silenciado, o null; para siempre, +275760-09-13T00:00:00.000Z
     chat.ephemeral() // segundos de los mensajes temporales, o false
 
     await chat.content();    // descripción del grupo, o bio del contacto en un 1:1
@@ -188,12 +194,12 @@ if (chat) {
     await chat.recording(true);
     await chat.archived(true);
     await chat.pinned(true);          // false si ya hay 3 fijados: WhatsApp descarta el cuarto
-    await chat.muted('2026-08-01T10:00:00Z');   // o false para desactivar
+    await chat.muted('2026-08-01T10:00:00Z');   // true silencia para siempre; false lo reactiva
     await chat.seen();             // marca el chat completo como leído
     await chat.ephemeral(604_800); // mensajes temporales: 86400, 604800, 7776000 o false
-    await chat.clear();            // vacía los mensajes, conserva el chat
+    await chat.clear();            // vacía los mensajes, conserva el chat; emite chat:changed 'cleared'
     await chat.delete();           // elimina el chat (sale del grupo si aplica)
-    const stop = chat.sub(({ name, message, contacts, presence }) => { … });   // created, updated, deleted, message, joined, left, promoted, demoted, presence
+    const stop = chat.sub(({ name, message, contacts, contact, presence }) => { … });   // created, updated, deleted, message, joined, left, promoted, demoted, presence
 }
 ```
 
@@ -209,12 +215,24 @@ await group.name('Equipo Dev');
 await group.content('Standup a las 9:30');   // descripción; UNAUTHORIZED sin permiso
 await group.photo(buffer);             // necesita sharp o jimp
 await group.add('5491187654321');      // devuelve cuántos entraron
+await group.invite('5491187654321');   // agrega y, a quien su privacidad no deja agregar, le envía la invitación por mensaje; devuelve a cuántos llegó
 await group.remove('5491187654321');   // devuelve cuántos salieron
 await group.admin(true, '5491187654321');    // da el rango; admin(false, …) lo quita
 await group.invite();                  // enlace vigente
 await group.revoke();                  // enlace nuevo
 await group.announce(true);            // solo admins envían
 await group.restrict(true);            // solo admins editan
+await group.leave();                   // sale y conserva el chat y sus mensajes
+```
+
+En un grupo, `sub()` también pide la presencia del grupo —quién escribe o graba, en `contact`— y la vuelve a pedir en cada reconexión.
+
+**Invitaciones recibidas** — un mensaje con la invitación a un grupo emite `chat:invited` con el grupo, quien invita y `{ code, expires_at, message }`; `wa.Chat.join(message)` la acepta. WhatsApp no tiene forma de rechazarla —basta con no aceptarla— ni expone las invitaciones pendientes.
+
+```ts
+wa.on('chat:invited', async (group, inviter, { code, expires_at, message }) => {
+    if (inviter.name === 'Ana') await wa.Chat.join(message);   // acepta la invitación
+});
 ```
 
 ### Message
@@ -262,13 +280,16 @@ await msg.reactions('❤️');               // reacciona; '' la retira
 await msg.delete();                      // solo para mí
 await msg.delete(true);                  // para todos si es mío; si es ajeno, solo para mí
 await msg.mentions();                    // contactos mencionados
+await msg.receipts(0, 50);               // propios: [{ contact, status, delivered_at, read_at, played_at }] por destinatario
 const stop = msg.sub(({ name }) => { … });   // updated, deleted, reacted, seen, played
 
 await msg.text('respuesta');             // responde citando este mensaje
 await msg.image(buffer, { caption: '…' });
 ```
 
-`content()` depende del tipo: el texto en bytes, `{ lat, lng }` en JSON para una ubicación, `{ content, options }` en JSON para una encuesta, las vCards, el evento en JSON, la descripción del producto, o el binario del media: el guardado en el engine o, si falta, la descarga, pidiendo a WhatsApp el reenvío del media caducado.
+`content()` depende del tipo: el texto en bytes, `{ lat, lng }` en JSON para una ubicación, `{ content, options }` en JSON para una encuesta, las vCards, el evento en JSON, la descripción del producto, o el binario del media: el guardado en el engine o, si falta, la descarga, pidiendo a WhatsApp el reenvío del media caducado. El media recibido no se descarga al llegar: la primera llamada a `content()` lo descarga y lo guarda.
+
+`receipts()` lista los acuses de un mensaje propio por destinatario —el contacto en un 1:1, cada participante en un grupo—, del más reciente al más antiguo; los de los demás dispositivos propios no cuentan. En grupos y estados WhatsApp manda la reproducción como lectura, así que allí no hay `played`.
 
 **Envío** (los mismos diez por tipo, en instancia para responder y en el cliente para iniciar):
 
@@ -284,6 +305,7 @@ await wa.Message.location(cid, { lat: 8.3, lng: -62.7, name: 'Tienda', address: 
 await wa.Message.poll(cid, { content: '¿Qué pedimos?', options: [{ content: 'Pizza' }, { content: 'Sushi' }] });
 await wa.Message.document(cid, buffer, { file_name: 'contrato.pdf' });
 await wa.Message.vcard(cid, [{ name: 'Ana', phone: '+584121234567' }]);
+await wa.Message.vcard(cid, ['BEGIN:VCARD\nVERSION:3.0\nFN:Ana\nEMAIL:ana@example.com\nEND:VCARD']);   // texto vCard, enviado tal cual
 await wa.Message.event(cid, { name: 'Demo', start: new Date() });
 ```
 
@@ -304,13 +326,13 @@ if (msg instanceof wa.Message.Poll)  console.log(msg.options, msg.multiple, awai
 | `Document` | `name` `pages` `size` `thumb` |
 | `Location` | `lat` `lng` `name` `address` `live` `link` (Google Maps) |
 | `Poll` | `options` `multiple` `votes()` (con el JID del votante) `select(i)` —`select([])` retira el voto; rechaza con `ERR_POLL_OPTION` o `ERR_POLL_SECRET`— |
-| `VCard` | `contacts` (`{ name, phone }`, el teléfono en E.164) |
+| `VCard` | `contacts` (`{ name, phone, email }`, el teléfono en E.164 y el primer correo o `null`) |
 | `Event` | `name` `start` `end` `canceled` `place` (`{ lat, lng, name, address }`) `link` `going` `attendees()` `select('yes' \| 'no' \| 'maybe', guests?)` |
 | `Product` | `pid` `name` `price` `currency` `link` `sku` `hidden` `thumb()` `photo()` `catalog()`; `id` es el del mensaje y `content()` la descripción — solo recepción, y también es `instanceof wa.Product` |
 
 ### Feed
 
-Publicaciones de estado (`status@broadcast`), con su propia clase: `id`, `from`, `me`, `type` (`text` `image` `video` `audio`), `mime`, `caption`, `created_at` y `expires_at` (24 h después de publicado), más `seen()` / `seen(true)`, `delete()`, `content()`, `stream()`, `author()`, `sub()`, `metadata()` y las respuestas de `Sender`, que van al chat 1:1 del autor citando el estado.
+Publicaciones de estado (`status@broadcast`), con su propia clase: `id`, `from`, `me`, `type` (`text` `image` `video` `audio`), `mime`, `caption`, `created_at` y `expires_at` (24 h después de publicado), más `seen()` / `seen(true)`, `reactions()` / `reactions(emoji)`, `receipts()`, `delete()`, `content()`, `stream()`, `author()`, `sub()`, `metadata()` y las respuestas de `Sender`, que van al chat 1:1 del autor citando el estado. El media de un estado se descarga al pedir `content()`, no al llegar.
 
 ```ts
 await wa.Feed.create({ caption: 'Nueva colección', media: { buffer, mime: 'image/jpeg' } });   // sin audience: a mi agenda; el binario debe ser lo que dice mime (ERR_FEED_MEDIA)
@@ -320,7 +342,11 @@ wa.on('feed:created', async (post) => {
     console.log((await post.author()).name, post.caption, post.expires_at);
     await post.seen(true);         // envía el recibo de visto y emite feed:updated
     await post.text('¡Lindo!');    // responde en el chat del autor
+    await post.reactions('🔥');    // reacciona al estado ajeno; '' retira la reacción
 });
+
+wa.on('feed:viewed', (post, viewer) => console.log(viewer.name, 'vio', post.id));   // estados propios
+const vistas = await (await wa.Feed.get(id))?.receipts();   // quién vio un estado propio: [{ contact, status, delivered_at, read_at, played_at }]
 ```
 
 WhatsApp sólo muestra un estado a quien tiene al autor guardado en sus contactos.
@@ -361,7 +387,11 @@ off();   // desuscribe
 | `error` | `(error, wa)` |
 | `contact:created` `contact:updated` | `(contact, chat, wa)` |
 | `contact:deleted` | `(contact, wa)` — la ficha del LID, al unirse a la del teléfono |
+| `history:synced` | `(wa)` — una vez por conexión, al terminar las pendientes y el historial; los mensajes en vivo retenidos salen justo después |
 | `contact:presence` | `(contact, action, wa)` — solo de los contactos vigilados con `sub()` |
+| `chat:presence` | `(chat, contact, action, wa)` — el 1:1 del contacto o el grupo donde escribe, graba o cambia su presencia |
+| `chat:changed` | `(chat, change, wa)` — `change`: `name` `description` `photo` `announce` `restrict` `ephemeral` `unread` `cleared` |
+| `chat:invited` | `(chat, inviter, { code, expires_at, message }, wa)` — invitación a un grupo recibida por mensaje |
 | `chat:created` `chat:updated` `chat:deleted` | `(chat, wa)` |
 | `chat:joined` `chat:left` `chat:promoted` `chat:demoted` | `(chat, contacts, wa)` |
 | `chat:pinned` `chat:unpinned` | `(chat, wa)` |
@@ -370,10 +400,15 @@ off();   // desuscribe
 | `message:created` `message:updated` `message:deleted` | `(message, chat, wa)` |
 | `message:starred` `message:unstarred` `message:forwarded` `message:seen` | `(message, chat, wa)` |
 | `message:reacted` | `(message, chat, emoji, contact, wa)` |
+| `message:edited` `message:pinned` `message:unpinned` | `(message, chat, wa)` — junto a `message:updated` |
+| `message:voted` | `(message, chat, voter, options, wa)` — `options` son los nombres elegidos; vacío retira el voto |
+| `message:responded` | `(message, chat, contact, 'yes' \| 'no' \| 'maybe', guests, wa)` — respuesta a un evento |
+| `message:receipt` | `(message, chat, contact, 'delivered' \| 'read' \| 'played', wa)` — cada nivel que alcanza un destinatario de un mensaje propio |
 | `feed:created` `feed:updated` `feed:deleted` | `(feed, wa)` |
+| `feed:viewed` | `(feed, contact, wa)` — alguien vio un estado propio |
 | `catalog:updated` | `(catalog, wa)` — una descarga posterior cambió el catálogo |
 
-`message:created` no se emite para los mensajes que envía la propia librería. `chat:pinned`, `chat:archived`, `chat:muted` y sus opuestos se emiten solo cuando el valor cambia de verdad.
+`message:created` no se emite para los mensajes que envía la propia librería ni para los del historial. `chat:pinned`, `chat:archived`, `chat:muted` y sus opuestos se emiten solo cuando el valor cambia de verdad. Los eventos de motivo (`chat:changed`, `message:edited`, `message:voted`…) se suman a `chat:updated` y `message:updated`, que siguen como antes. `unread` es marcar como leído o no leído, no la llegada de mensajes; `cleared` sólo sale de `chat.clear()`, porque baileys no informa el vaciado hecho desde el teléfono; `photo`, `announce` y `restrict` llegan con el aviso de WhatsApp, también cuando el cambio es propio.
 
 ---
 

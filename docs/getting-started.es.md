@@ -200,7 +200,7 @@ Algunas opciones del cliente que vale la pena conocer:
 - **`method`** *(por defecto `'otp'`)* — solo tiene sentido junto con `phone`: cámbialo a `'qr'` para obtener el QR aunque haya un número configurado.
 - **`autoclean`** *(por defecto `true`)* — ante un `loggedOut` remoto, limpia el motor completo para que el próximo `connect()` arranque de cero. Ponlo en `false` para conservar el historial de chats/mensajes y descartar solo las credenciales.
 - **`reconnect`** *(por defecto `true`)* — acepta un booleano, un número de intentos máximos, o `{ max, interval }` (intervalo en segundos, por defecto 60). Los cierres transitorios que dispara el protocolo no consumen presupuesto de reintentos.
-- **`sync`** *(por defecto `false`)* — ponlo en `true` para descargar el historial completo de mensajes al vincular, media incluida; los contactos, las credenciales y los LID mappings se sincronizan igual.
+- **`sync`** *(por defecto `false`)* — ponlo en `true` para descargar el historial completo de mensajes al vincular —se guarda sin `message:created` y su media se descarga al pedir `content()`—; los contactos, las credenciales y los LID mappings se sincronizan igual.
 - **`device`** *(por defecto `'Chrome'`)* — el nombre con el que esta sesión aparece en *Dispositivos vinculados*; nombra cada sesión cuando una cuenta tiene varias.
 - **`debug`** *(por defecto `'silent'`)* — el nivel del log interno de baileys, hasta `'trace'`, para cuando haya que diagnosticar un cierre remoto.
 

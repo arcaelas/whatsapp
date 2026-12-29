@@ -14,7 +14,7 @@ deletion —, inherits the sends of `Sender`, and eleven specialized subclasses 
 | `Document` | `name`, `pages`, `size`, `thumb`                                        |
 | `Location` | `lat`, `lng`, `name`, `address`, `live`, `link`                         |
 | `Poll`     | `multiple`, `options`, `votes()`, `select()`                            |
-| `VCard`    | `contacts` — `{ name, phone }`, with the phone in E.164 (digits only when the card has no country code). |
+| `VCard`    | `contacts` — `{ name, phone, email }`, with the phone in E.164 (digits only when the card has no country code) and the first EMAIL, or `null`. |
 | `Event`    | `name`, `start`, `end`, `canceled`, `link`, `place`, `going`, `attendees()`, `select()` |
 | `Product`  | `pid`, `name`, `price`, `currency`, `link`, `thumb()`, `photo()`, `sku`, `hidden`, `catalog()` |
 
@@ -230,8 +230,9 @@ content(): Promise<Buffer>
 stream(): Promise<Readable>
 ```
 
-The payload. Media returns the stored binary or downloads it —asking WhatsApp to re-send expired
-media— and stores it; it **throws** when it cannot be downloaded. `stream()` delivers the stored one
+The payload. Received media is not downloaded on arrival: media returns the stored binary or
+downloads it on the first call —asking WhatsApp to re-send expired media— and stores it; it
+**throws** when it cannot be downloaded. `stream()` delivers the stored one
 or, when missing, the download as it arrives, without buffering it in memory nor storing it:
 `content()` is the one that stores. View-once messages return their binary too: `once` tells whether
 it is one. The other types derive it from the timeline:
@@ -258,6 +259,23 @@ mentions(): Promise<Contact[]>
 Bridges to the author, the chat (stored or minimal), the **quoted** message when `mid` is set, and
 the contacts mentioned in the body. `caption()` keeps the raw `@<id>` of each mention: replacing it
 with a name belongs to whoever renders it.
+
+### `receipts(offset?, limit?)`
+
+```typescript
+receipts(offset?: number, limit?: number): Promise<Receipt[]>
+// Receipt = { contact: Contact; status: 'delivered' | 'read' | 'played'; delivered_at: string | null; read_at: string | null; played_at: string | null }
+```
+
+The per-recipient receipts of an own message, newest first: the contact on a 1:1, every
+participant on a group, with the highest level each one reached and when each level arrived, as ISO.
+In groups WhatsApp sends the playback as a read, so there is no `played` there; the receipts of the
+other own devices do not count. Every new level also emits `message:receipt`.
+
+```typescript title="receipts.ts"
+for (const { contact, status, read_at } of await msg.receipts()) console.log(contact.name, status, read_at);
+wa.on('message:receipt', (msg, chat, contact, status) => console.log(contact.name, status, msg.id));
+```
 
 ### `sub(handler)`
 
@@ -307,7 +325,7 @@ await wa.Message.text(cid, 'hi', { mid });             // the same statics are o
 | `document(cid?, buf, extra)`  | `Buffer`                                                 | `file_name`, `mimetype?`, `caption?`         |
 | `location(cid?, loc, extra?)` | `{ lat, lng, name?, address? }`                          | —                                            |
 | `poll(cid?, input, extra?)`   | `{ content, options: [{ content }] }`                    | `multiple?`                                  |
-| `vcard(cid?, contacts, extra?)` | `{ name, phone }[]`                                    | —                                            |
+| `vcard(cid?, contacts, extra?)` | `({ name, phone } \| string)[]` — a string is a vCard sent unchanged, named after its `FN` | —            |
 | `event(cid?, data, extra?)`   | `{ name, caption?, start, end?, place?: { lat, lng, name?, address? } }` | —                            |
 
 `cid` exists only on the statics. Every send returns the created `Message`, already of the right
@@ -386,7 +404,10 @@ vote is encrypted with.
     Votes travel encrypted. The client appends every `pollUpdateMessage` to the poll's timeline as
     baileys emitted it, together with the vote already decrypted, and emits `message:updated`;
     `options` and `votes()` read the decrypted ones —only a vote that could not be decrypted on
-    arrival is retried on read— and count each voter's last vote by send time.
+    arrival is retried on read— and count each voter's last vote by send time. Each decrypted vote
+    also emits `message:voted` once, with the voter and the names of the chosen options (an empty
+    list withdraws the vote); an event response emits `message:responded` with `'yes'`, `'no'` or
+    `'maybe'` and the extra guests.
 
 !!! warning "`select()` is best-effort"
     Emitted votes are encrypted and relayed correctly, but WhatsApp does **not** propagate a vote

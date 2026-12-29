@@ -11,6 +11,7 @@
 import { downloadMediaMessage, getContentType, jidNormalizedUser, normalizeMessageContent, proto, toNumber, type LIDMapping, type MessageUserReceiptUpdate, type WAMessage, type WAMessageUpdate } from 'baileys';
 import { Readable } from 'node:stream';
 import type { Contact } from '~/lib/contact';
+import type { Receipt } from '~/lib/message';
 import sender, { internal, route, type Route, type Who } from '~/lib/sender';
 import { delivery, deserialize } from '~/lib/store';
 import type { Instance, WatchEvent } from '~/lib/whatsapp';
@@ -34,7 +35,7 @@ export const TTL_MS = 86_400_000;
 export default function feed(instance: Instance) {
     const { wa, engine } = instance;
     const Sender = sender(instance);
-    const { read, write, resolve, awake } = Sender[internal];
+    const { read, write, resolve, awake, denied, receipts } = Sender[internal];
 
     return class Feed extends Sender {
         /** Raws exactos de baileys, en orden de llegada; el primero es el estado. / Exact baileys raws, in arrival order; the first one is the status. */
@@ -143,6 +144,48 @@ export default function feed(instance: Instance) {
             await engine.unset(`/status/${this.id}`);
             wa.emit('feed:deleted', this, wa);
             return true;
+        }
+
+        /**
+         * Sin argumento, las reacciones vigentes al estado agrupadas por emoji —la última de cada
+         * autor—. Con un emoji reacciona a un estado ajeno, y '' retira la reacción; viaja al autor y
+         * a los demás dispositivos propios, como en WhatsApp.
+         * With no argument, the current reactions to the status grouped by emoji —each author's last
+         * one—. With an emoji it reacts to someone else's status, and '' removes the reaction; it
+         * travels to the author and to the other own devices, as in WhatsApp.
+         *
+         * @param emoji - Emoji de la reacción, o '' para retirarla / Reaction emoji, or '' to remove it
+         * @throws UNAUTHORIZED en un estado propio / on an own status
+         */
+        reactions(): { emoji: string; count: number }[];
+        reactions(emoji: string): Promise<boolean>;
+        reactions(emoji?: string): { emoji: string; count: number }[] | Promise<boolean> {
+            const own = jidNormalizedUser(instance.socket.user?.id ?? '');
+            if (emoji !== undefined) {
+                if (this.me) return Promise.reject(new Error('UNAUTHORIZED'));
+                return instance.socket.sendMessage('status@broadcast', { react: { text: emoji, key: this.#raw.key } }, { statusJidList: [...new Set([this.from, own])] })
+                    .catch(denied)
+                    .then((sent) => Boolean(sent && this.#timeline.push(sent)));
+            }
+            const current = [...new Map(this.#timeline.slice(1).flatMap((raw) => {
+                const reaction = 'key' in raw && !('update' in raw) && !('receipt' in raw) ? normalizeMessageContent(raw.message)?.reactionMessage : null;
+                const author = 'key' in raw && raw.key.fromMe ? own : jidNormalizedUser(('key' in raw && ([raw.key.participant, raw.key.participantAlt].find((id) => id?.endsWith('@s.whatsapp.net')) ?? raw.key.participant)) || '');
+                return reaction ? [[author, reaction.text ?? ''] as const] : [];
+            })).values()].filter(Boolean);
+            return [...new Set(current)].map((entry) => ({ emoji: entry, count: current.filter((value) => value === entry).length }));
+        }
+
+        /**
+         * Quién vio un estado propio —con la hora de entrega y de vista—, del más reciente al más
+         * antiguo; en uno ajeno queda vacío.
+         * Who viewed an own status —with the delivery and view times—, newest first; empty on someone
+         * else's.
+         *
+         * @param offset - Desplazamiento / Offset
+         * @param limit - Tamaño de página / Page size
+         */
+        async receipts(offset = 0, limit = 50): Promise<Receipt[]> {
+            return receipts(`/status/${this.id}`, offset, limit);
         }
 
         /** Binario guardado; en texto, el texto. / Stored binary; for text, the text. */

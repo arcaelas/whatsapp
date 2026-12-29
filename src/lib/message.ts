@@ -50,6 +50,25 @@ export type Raw = WAMessage | WAMessageUpdate | MessageUserReceiptUpdate | LIDMa
 /** Lo que le pasa a un mensaje, tal como lo avisa `sub()`. / What happens to a message, as `sub()` reports it. */
 export type MessageEvent = 'updated' | 'deleted' | 'reacted' | 'seen' | 'played';
 
+/**
+ * Acuse de un destinatario: el nivel mayor que alcanzó y cuándo llegó cada uno, en ISO. En los
+ * grupos y estados WhatsApp manda la reproducción como lectura, así que allí no hay `played`.
+ * A recipient's receipt: the highest level it reached and when each one arrived, as ISO. In groups
+ * and statuses WhatsApp sends the playback as a read, so there is no `played` there.
+ */
+export interface Receipt {
+    /** Destinatario. / Recipient. */
+    contact: Contact;
+    /** Nivel mayor alcanzado. / Highest level reached. */
+    status: 'delivered' | 'read' | 'played';
+    /** Entrega en ISO, o null si llegó directo la lectura. / Delivery as ISO, or null when the read arrived first. */
+    delivered_at: string | null;
+    /** Lectura en ISO, o null. / Read as ISO, or null. */
+    read_at: string | null;
+    /** Reproducción en ISO, o null. / Playback as ISO, or null. */
+    played_at: string | null;
+}
+
 /** Nodo de contenido de cualquier tipo, con los campos que se leen de él. / Content node of any type, with the fields read from it. */
 type Node = { text?: string | null; caption?: string | null; name?: string | null; displayName?: string | null; mimetype?: string | null; viewOnce?: boolean | null; contextInfo?: proto.IContextInfo | null };
 
@@ -65,7 +84,7 @@ type Node = { text?: string | null; caption?: string | null; name?: string | nul
 export default function message(instance: Instance) {
     const { wa, engine } = instance;
     const Sender = sender(instance);
-    const { read, write, resolve, awake, denied } = Sender[internal];
+    const { read, write, resolve, awake, denied, receipts } = Sender[internal];
     let timeline_of: (msg: Message) => Raw[] = () => [];
     const own = () => jidNormalizedUser(instance.socket.user?.id ?? '');
     const pn = (...ids: (string | null | undefined)[]) => ids.find((id): id is string => Boolean(id?.endsWith('@s.whatsapp.net')));
@@ -171,12 +190,14 @@ export default function message(instance: Instance) {
         }
 
         /**
-         * Las capacidades de `Sender` más el descifrado de votos y respuestas al llegar.
-         * The `Sender` capabilities plus decrypting votes and responses on arrival.
+         * Las capacidades de `Sender` más el descifrado de votos y respuestas al llegar y el raw
+         * original de un mensaje, para aceptar la invitación que trae.
+         * The `Sender` capabilities plus decrypting votes and responses on arrival and the original raw
+         * of a message, to accept the invitation it carries.
          *
          * @internal
          */
-        static readonly [internal] = { ...Sender[internal], decrypt };
+        static readonly [internal] = { ...Sender[internal], decrypt, origin: (msg: Message) => base(msg.#timeline) };
 
         /** @param timeline - Raws del mensaje; el primero es el mensaje / The message raws; the first one is the message */
         constructor(timeline: Raw[]) {
@@ -450,6 +471,21 @@ export default function message(instance: Instance) {
         /** Stream del contenido. / Content stream. */
         async stream(): Promise<Readable> {
             return Readable.from(await this.content());
+        }
+
+        /**
+         * Acuses de un mensaje propio por destinatario —entregado, leído o reproducido, con su
+         * momento—, del más reciente al más antiguo: el contacto en un 1:1, cada participante en un
+         * grupo. Los acuses de los demás dispositivos propios no cuentan.
+         * Per-recipient receipts of an own message —delivered, read or played, with their time—,
+         * newest first: the contact on a 1:1, every participant on a group. The receipts of the other
+         * own devices do not count.
+         *
+         * @param offset - Desplazamiento / Offset
+         * @param limit - Tamaño de página / Page size
+         */
+        async receipts(offset = 0, limit = 50): Promise<Receipt[]> {
+            return receipts(`/chat/${this.cid}/message/${this.id}`, offset, limit);
         }
 
         /** Contacto autor. / Author contact. */
@@ -805,16 +841,19 @@ export default function message(instance: Instance) {
 
         /**
          * Contactos de la tarjeta con el teléfono en E.164, sacado del `waid` de WhatsApp o del primer
-         * TEL; un número local sin `+` queda en dígitos porque no trae su código de país.
-         * Card contacts with the phone in E.164, taken from the WhatsApp `waid` or from the first TEL; a
-         * local number without `+` stays as digits because it carries no country code.
+         * TEL —un número local sin `+` queda en dígitos porque no trae su código de país—, y el primer
+         * EMAIL, o null.
+         * Card contacts with the phone in E.164, taken from the WhatsApp `waid` or from the first TEL
+         * —a local number without `+` stays as digits because it carries no country code—, and the
+         * first EMAIL, or null.
          */
-        get contacts(): { name: string; phone: string }[] {
+        get contacts(): { name: string; phone: string; email: string | null }[] {
             return this.#cards.map((entry) => {
                 const [, params = '', written = ''] = (entry.vcard ?? '').match(/TEL([^:\n]*):([^\n]+)/) ?? [];
                 const waid = params.match(/waid=(\d+)/)?.[1];
                 const digits = written.replace(/\D/g, '');
-                return { name: entry.displayName ?? '', phone: waid ? `+${waid}` : written.trim().startsWith('+') && digits ? `+${digits}` : digits };
+                const email = (entry.vcard ?? '').match(/^(?:item\d+\.)?EMAIL[^:\n]*:([^\n]+)/im)?.[1]?.trim();
+                return { name: entry.displayName ?? '', phone: waid ? `+${waid}` : written.trim().startsWith('+') && digits ? `+${digits}` : digits, email: email || null };
             });
         }
 

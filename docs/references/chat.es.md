@@ -103,16 +103,17 @@ archived(value: boolean): Promise<boolean>
 pinned(): boolean
 pinned(value: boolean): Promise<boolean>
 muted(): string | null
-muted(until: string | number | Date | false): Promise<string | null>
+muted(until: string | number | Date | boolean): Promise<string | null>
 ```
 
 Leen o cambian si el chat está archivado, fijado —WhatsApp admite tres, así que `pinned(true)`
-devuelve `false` cuando no hay lugar, contados con el índice `/pinned` en una sola lectura— o silenciado hasta una fecha ISO (`false` lo reactiva). Sólo
+devuelve `false` cuando no hay lugar, contados con el índice `/pinned` en una sola lectura— o silenciado hasta una fecha ISO (`true` lo silencia para siempre, como «Siempre» en WhatsApp, y `false` lo reactiva). Un silencio para siempre se lee como la fecha más lejana de `Date`, `+275760-09-13T00:00:00.000Z`, también cuando se puso desde el teléfono. Sólo
 afectan a la cuenta.
 
 ```typescript title="state.ts"
 await chat.archived(true);
 await chat.muted(Date.now() + 8 * 3_600_000);
+await chat.muted(true);   // para siempre
 console.log(chat.pinned(), chat.muted());
 ```
 
@@ -175,9 +176,20 @@ clear(): Promise<boolean>
 delete(): Promise<boolean>
 ```
 
-`clear()` vacía los mensajes en la cuenta y en el motor, conservando el chat. `delete()` elimina el
-chat de la cuenta y del motor; en un grupo, además sale de él —si todavía es parte— y espera el
-aviso de salida, para que no vuelva como chat de sólo lectura.
+`clear()` vacía los mensajes en la cuenta y en el motor, conservando el chat, y emite
+`chat:changed` con `cleared`. `delete()` elimina el chat de la cuenta y del motor; en un grupo,
+además sale de él —si todavía es parte— y espera el aviso de salida, para que no vuelva como chat de
+sólo lectura.
+
+### `leave()`
+
+```typescript
+leave(): Promise<boolean>
+```
+
+Sólo grupos. Sale del grupo y conserva el chat y sus mensajes, que quedan de sólo lectura como en
+WhatsApp; la salida llega después en `chat:left`. `delete()` es el que además los borra. Rechaza con
+`UNAUTHORIZED` en un 1:1 o fuera del grupo.
 
 ### `members(offset?, limit?)`
 
@@ -208,16 +220,24 @@ remove(...who: (Contact | string | number)[]): Promise<number>
 
 Sólo grupos. Intentan agregar o sacar participantes por `Contact`, JID, LID o teléfono y devuelven a
 cuántos se aplicó. Quien por privacidad sólo deja que lo agreguen sus contactos no entra: necesita el
-enlace de [`invite()`](#invite-revoke).
+enlace de [`invite()`](#invite-invitewho-revoke), o `invite(...who)`.
 
-### `invite()` / `revoke()`
+### `invite()` / `invite(...who)` / `revoke()`
 
 ```typescript
 invite(): Promise<string>
+invite(...who: (Contact | string | number)[]): Promise<number>
 revoke(): Promise<string>
 ```
 
-Sólo grupos. El enlace de invitación vigente, o uno nuevo tras anular el actual.
+Sólo grupos. `invite()` devuelve el enlace de invitación vigente y `revoke()` uno nuevo tras anular
+el actual. `invite(...who)` agrega a los participantes como `add()` y, a quien su privacidad no deja
+agregar, le envía por mensaje la invitación al grupo con el código que WhatsApp devuelve para esa
+persona, como hace WhatsApp al agregar; devuelve a cuántos agregó o invitó.
+
+```typescript title="invite.ts"
+const alcanzados = await team.invite('5491112345678', '5491187654321');
+```
 
 ### `announce()` / `restrict()`
 
@@ -232,14 +252,15 @@ asunto, la descripción y la foto (`restrict`).
 ### `sub(handler)`
 
 ```typescript
-sub(handler: (event: { name: ChatEvent; payload: Chat; message?: Message; contacts?: Contact[]; presence?: Presence }) => void): () => void
+sub(handler: (event: { name: ChatEvent; payload: Chat; message?: Message; contacts?: Contact[]; contact?: Contact; presence?: Presence }) => void): () => void
 ```
 
 Se suscribe a todo lo que le pasa al chat: `created`, `updated` —nombre, descripción, archivado,
 fijado, silenciado— y `deleted`; `message` con el mensaje nuevo en `message`; en un grupo, `joined`,
-`left`, `promoted` y `demoted` con los participantes en `contacts`; en un 1:1, `presence` con la
-acción del contacto en `presence`, que necesita la cuenta en línea. Devuelve la función que
-desuscribe.
+`left`, `promoted` y `demoted` con los participantes en `contacts`; y `presence` con la acción en
+`presence` y quién en `contact`: el contacto en un 1:1 y cualquier participante en un grupo, que
+necesita la cuenta en línea. La presencia se pide de fondo —en un grupo, la suscripción del propio
+grupo— y se vuelve a pedir en cada reconexión. Devuelve la función que desuscribe.
 
 ```typescript title="sub.ts"
 const stop = chat.sub(({ name, message, contacts }) => console.log(name, message?.caption() ?? '', contacts?.length ?? ''));
@@ -281,7 +302,7 @@ await wa.Chat.image('5215555555555', buffer, { caption: 'mira', once: true });
 | `wa.Chat.get`    | `(cid: string \| number) => Promise<Chat \| null>`                          | El chat guardado por teléfono, JID, LID o id de grupo; `null` si no está guardado.     |
 | `wa.Chat.list`   | `(offset?: number, limit?: number) => Promise<Chat[]>`                      | Chats guardados, del más activo al más antiguo. Por defecto: `0, 50`.                  |
 | `wa.Chat.create` | `(name: string, members: (Contact \| string \| number)[]) => Promise<Chat>` | Crea un grupo con la cuenta como administradora y lo guarda. Quien WhatsApp no pudo agregar no está. |
-| `wa.Chat.join`   | `(invite: string) => Promise<Chat \| null>`                                 | Entra a un grupo por su enlace o código; `null` si el enlace no sirve.                 |
+| `wa.Chat.join`   | `(invite: string \| Message) => Promise<Chat \| null>`                      | Entra a un grupo por su enlace o código, o acepta la invitación que trajo un mensaje (`chat:invited`), que queda vencida en su timeline; `null` si la invitación no sirve. WhatsApp no tiene forma de rechazar una invitación ni expone las pendientes. |
 
 ```typescript title="groups.ts"
 const team = await wa.Chat.create('Dev Team', ['5491112345678']);

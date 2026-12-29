@@ -101,8 +101,38 @@ author(): Promise<Contact>
 ```
 
 `content()` es el binario del media —el guardado o la descarga, que queda guardada; lanza si no se
-puede descargar— o, en un estado de texto, el caption como Buffer. `stream()` entrega lo guardado o
+puede descargar— o, en un estado de texto, el caption como Buffer. Un estado recibido no se descarga
+al llegar: lo hace el primer `content()`. `stream()` entrega lo guardado o
 la descarga mientras llega, sin acumularla ni guardarla. `author()` es el `Contact` que lo publicó.
+
+### `reactions()` / `reactions(emoji)`
+
+```typescript
+reactions(): { emoji: string; count: number }[]
+reactions(emoji: string): Promise<boolean>
+```
+
+Sin argumento, las reacciones vigentes al estado agrupadas por emoji —la última de cada autor—. Con
+un emoji reacciona a un estado ajeno, y `''` retira la reacción; viaja al autor y a los demás
+dispositivos propios, como en WhatsApp, y el eco queda en el timeline con `feed:updated`. En un
+estado propio rechaza con `UNAUTHORIZED`.
+
+```typescript title="react.ts"
+wa.on('feed:created', async (post) => {
+    if (!post.me) await post.reactions('🔥');
+});
+```
+
+### `receipts(offset?, limit?)`
+
+```typescript
+receipts(offset?: number, limit?: number): Promise<Receipt[]>
+```
+
+Quién vio un estado propio, del más reciente al más antiguo, con la misma forma `Receipt` que
+[`msg.receipts()`](message.es.md#receiptsoffset-limit): `contact`, `status` y las horas de entrega y
+de vista. Los estados sólo informan la lectura, nunca `played`. Cada primera vista emite además
+`feed:viewed`.
 
 ### Respuestas
 
@@ -144,6 +174,7 @@ la integración bajo `/status/<id>/metadata`, igual que [`contact.metadata()`](c
 | `feed:created` | `[feed, wa]`   | Llega un estado de un contacto, o publicas uno con `Feed.create()`.     |
 | `feed:updated` | `[feed, wa]`   | El estado se ve, por `seen(true)` o por un recibo de lectura, o recibe una reacción. |
 | `feed:deleted` | `[feed, wa]`   | El estado se retira, o `delete()` lo saca.                              |
+| `feed:viewed`  | `[feed, contact, wa]` | Alguien ve un estado propio por primera vez; `contact` dice quién. |
 
 A diferencia de `message:*`, el payload **no trae chat**: los estados no pertenecen a una conversación.
 
@@ -157,6 +188,7 @@ A diferencia de `message:*`, el payload **no trae chat**: los estados no pertene
 | `/status/<id>/audience`  | Los JIDs a los que `Feed.create()` lo publicó; `delete()` lo retira a ellos. |
 | `/status/<id>/content`   | El binario de un estado de imagen, video o audio. Uno de texto no tiene.  |
 | `/status/<id>/metadata`  | Los valores escritos con `metadata()`.                                    |
+| `/status/<id>/receipt/<jid>` | El acuse de cada persona que vio un estado propio, como el `{ userJid, receiptTimestamp, readTimestamp }` de baileys fusionado por persona; lo lee `receipts()`. |
 
 !!! note "Nada vence solo"
     La librería no borra los estados a las 24 horas; `Feed.list()` deja fuera los vencidos y

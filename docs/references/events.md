@@ -47,6 +47,7 @@ off();
 | `connected`     | `[wa]`               | The socket reaches `connection === 'open'` and the session is ready.         |
 | `disconnected`  | `[wa, farewell]`     | A non-transient close occurs after the session was online (engine cleanup is already complete when this fires). `farewell` says why: `{ code, reason, expired, detail }`. |
 | `error`         | `[error, wa]`        | A failure that does not drop the connection but the consumer needs to know, such as `ERR_OTP_EXPIRED` (the `code` property carries the identifier). |
+| `history:synced` | `[wa]`             | Once per connection, when the pending notifications and —on the first connection after linking— the recent history are done. History messages are stored without `message:created`; the live messages that arrived before this event were held in arrival order and are emitted right after it. Without any signal it fires on its own after 30 s with no history chunk nor pending message. |
 
 !!! info "Transient closes are silent"
     The protocol-mandated `restartRequired` (status `515`) right after the initial sync does
@@ -67,7 +68,7 @@ wa.on('error',        (error) => console.error(error.code, error.message));
 | Event              | Signature                  | Fires when…                                                            |
 | ------------------ | -------------------------- | ---------------------------------------------------------------------- |
 | `contact:created`  | `[contact, chat, wa]`      | A new contact is upserted, or auto-created from an inbound message.    |
-| `contact:updated`  | `[contact, chat, wa]`      | A contact's name, notify, image, status or LID changes; also when `content()` reads a bio different from the stored one. |
+| `contact:updated`  | `[contact, chat, wa]`      | A contact's name, notify, image, status or LID changes; also when `content()` reads a bio different from the stored one, and when the contact leaves the address book —from the phone or with `rename(null)`—: the card stays without its address-book name. |
 | `contact:deleted`  | `[contact, wa]`            | A contact card leaves the engine: the one stored under the LID, once WhatsApp reveals its phone and the card merges into the phone's. |
 | `contact:presence` | `[contact, action, wa]`    | Someone came online, went offline, is typing or recording. Only arrives for contacts subscribed with `contact.sub()`; `action` is one of `online`, `offline`, `typing`, `recording` —stopping typing or recording arrives as `online`—, and `offline` stores the contact's last seen in `contact.seen`. |
 
@@ -92,13 +93,16 @@ wa.on('contact:created', async (contact, chat, client) => {
 | `chat:unpinned`    | `[chat, wa]`     | The chat goes from pinned to unpinned.                                                   |
 | `chat:archived`    | `[chat, wa]`     | The chat goes from unarchived to archived.                                               |
 | `chat:unarchived`  | `[chat, wa]`     | The chat goes from archived to unarchived.                                               |
-| `chat:muted`       | `[chat, wa]`     | The chat goes from unmuted to muted: a `muteEndTime` in the future.                      |
+| `chat:muted`       | `[chat, wa]`     | The chat goes from unmuted to muted: a `muteEndTime` in the future, or `-1` (forever).   |
 | `chat:unmuted`     | `[chat, wa]`     | The chat goes from muted to unmuted: `muteEndTime` cleared or in the past.               |
 | `chat:updated`     | `[chat, wa]`     | A group changed its name or description.                                                 |
 | `chat:joined`      | `[chat, contacts, wa]` | People entered a group — invited, added or joined by link. `contacts` says who.     |
 | `chat:left`        | `[chat, contacts, wa]` | People left a group or were removed, the account included.                          |
 | `chat:promoted`    | `[chat, contacts, wa]` | People became group admins.                                                         |
 | `chat:demoted`     | `[chat, contacts, wa]` | People lost the admin role.                                                         |
+| `chat:presence`    | `[chat, contact, action, wa]` | Like `contact:presence`, with the chat where it happens: the contact's 1:1, or the group where a participant types or records. A group's presence arrives once it is subscribed with `chat.sub()`. |
+| `chat:changed`     | `[chat, change, wa]` | Tells what changed, next to `chat:updated`: `name`, `description`, `photo`, `announce`, `restrict`, `ephemeral`, `unread` (marked read or unread, not the arrival of messages) or `cleared` (only from `chat.clear()`: baileys does not report a clearing made from the phone). `photo`, `announce` and `restrict` arrive with WhatsApp's notice, also for own changes. |
+| `chat:invited`     | `[chat, inviter, invitation, wa]` | A message brings an invitation to a group. `invitation` is `{ code, expires_at, message }`; `wa.Chat.join(invitation.message)` accepts it. History messages do not emit it. |
 
 The six pin, archive and mute events fire only when the value really changes: a change made with
 `chat.pinned()`, `chat.archived()` or `chat.muted()` emits them as soon as WhatsApp accepts it, and
@@ -127,6 +131,12 @@ wa.on('chat:promoted',   (chat, people) => console.log(people.map((who) => who.n
 | `message:unstarred`  | `[message, chat, wa]`           | A message is unstarred.                                                           |
 | `message:forwarded`  | `[message, chat, wa]`           | A newly stored message arrived forwarded (`forward()` is `true`) (it is emitted right after `message:created`). |
 | `message:seen`       | `[message, chat, wa]`           | A read or play receipt is observed for the message.                               |
+| `message:edited`     | `[message, chat, wa]`           | The text or caption of a message changed by an edit (next to `message:updated`). |
+| `message:pinned`     | `[message, chat, wa]`           | A message is pinned in the chat (next to `message:updated`).                      |
+| `message:unpinned`   | `[message, chat, wa]`           | A message is unpinned (next to `message:updated`).                                |
+| `message:voted`      | `[message, chat, voter, options, wa]` | A poll vote is decrypted. `options` holds the chosen option names; an empty list withdraws the previous vote. Each vote fires once. |
+| `message:responded`  | `[message, chat, contact, response, guests, wa]` | An event response is decrypted: `response` is `'yes'`, `'no'` or `'maybe'` and `guests` the extra guests. |
+| `message:receipt`    | `[message, chat, contact, status, wa]` | A recipient of an own message reaches a new level: `status` is `'delivered'`, `'read'` or `'played'`. In groups WhatsApp sends the playback as a read. The receipts of the other own devices do not count. |
 
 ```typescript title="React-when-mentioned bot" hl_lines="2"
 wa.on('message:created', async (msg, chat) => {
@@ -154,6 +164,7 @@ wa.on('message:reacted', (msg, chat, emoji, who) => {
 | `feed:created` | `[feed, wa]`   | A status arrives, or you publish one with `Feed.create()`.           |
 | `feed:updated` | `[feed, wa]`   | The status is marked as viewed, by `seen(true)` or by a read receipt, or someone reacts to it. |
 | `feed:deleted` | `[feed, wa]`   | The author revokes the status.                                   |
+| `feed:viewed`  | `[feed, contact, wa]` | Someone views an own status for the first time; `contact` is who.  |
 
 Status broadcasts never emit `message:*`, and their payload carries **no chat**. See
 [Feed](feed.md).
@@ -197,9 +208,9 @@ import { WhatsApp, FileSystemEngine } from '@arcaelas/whatsapp';
 const wa = new WhatsApp({ engine: new FileSystemEngine('./data/wa') });
 
 const events = [
-    'connected', 'disconnected', 'error',
+    'connected', 'disconnected', 'error', 'history:synced',
     'contact:created', 'contact:updated', 'contact:deleted', 'contact:presence',
-    'chat:created', 'chat:updated', 'chat:deleted',
+    'chat:created', 'chat:updated', 'chat:deleted', 'chat:presence', 'chat:changed', 'chat:invited',
     'chat:joined', 'chat:left', 'chat:promoted', 'chat:demoted',
     'chat:pinned', 'chat:unpinned',
     'chat:archived', 'chat:unarchived',
@@ -207,8 +218,9 @@ const events = [
     'message:created', 'message:updated', 'message:deleted',
     'message:reacted',
     'message:starred', 'message:unstarred',
-    'message:forwarded', 'message:seen',
-    'feed:created', 'feed:updated', 'feed:deleted',
+    'message:forwarded', 'message:seen', 'message:receipt',
+    'message:edited', 'message:pinned', 'message:unpinned', 'message:voted', 'message:responded',
+    'feed:created', 'feed:updated', 'feed:deleted', 'feed:viewed',
     'catalog:updated',
 ] as const;
 

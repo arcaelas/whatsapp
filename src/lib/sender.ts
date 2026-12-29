@@ -10,9 +10,9 @@
  * metadata and the engine access they share.
  */
 
-import { generateWAMessage, jidNormalizedUser, toNumber, type AnyMessageContent, type WAMessage } from 'baileys';
+import { generateWAMessage, jidNormalizedUser, toNumber, type AnyMessageContent, type MessageUserReceiptUpdate, type WAMessage } from 'baileys';
 import type { Contact } from '~/lib/contact';
-import type { Message } from '~/lib/message';
+import type { Message, Receipt } from '~/lib/message';
 import { deserialize, serialize } from '~/lib/store';
 import type { Instance } from '~/lib/whatsapp';
 
@@ -71,6 +71,28 @@ export default function sender(instance: Instance) {
         await Promise.all([write(path, { url, at: Date.now() }), fresh && (engine.set_buffer?.(`${path}/content`, fresh) ?? write(`${path}/content`, { data: fresh.toString('base64') }))]);
         return url === null ? Buffer.alloc(0) : (fresh ?? kept);
     };
+    /**
+     * Acuses por destinatario guardados bajo `<path>/receipt`, del más reciente al más antiguo: el
+     * nivel mayor que alcanzó cada uno y cuándo llegó cada nivel.
+     * Per-recipient receipts stored under `<path>/receipt`, newest first: the highest level each one
+     * reached and when every level arrived.
+     */
+    const receipts = async (path: string, offset: number, limit: number): Promise<Receipt[]> => {
+        const at = (value: Parameters<typeof toNumber>[0]) => (toNumber(value) ? new Date(toNumber(value) * 1_000).toISOString() : null);
+        return Promise.all((await engine.list(`${path}/receipt`, offset, limit))
+            .map((raw) => deserialize<MessageUserReceiptUpdate['receipt']>(raw))
+            .filter((doc): doc is MessageUserReceiptUpdate['receipt'] & { userJid: string } => Boolean(doc?.userJid))
+            .map(async (doc): Promise<Receipt> => {
+                const jid = (await resolve(doc.userJid)) ?? doc.userJid;
+                return {
+                    contact: new wa.Contact((await read(`/contact/${jid}`)) ?? { id: jid }),
+                    status: doc.playedTimestamp ? 'played' : doc.readTimestamp ? 'read' : 'delivered',
+                    delivered_at: at(doc.receiptTimestamp),
+                    read_at: at(doc.readTimestamp),
+                    played_at: at(doc.playedTimestamp),
+                };
+            }));
+    };
     /** Traduce el rechazo de permiso de WhatsApp a `UNAUTHORIZED`; cualquier otro error sigue igual. / Translates a WhatsApp permission rejection into `UNAUTHORIZED`; any other error stays as is. */
     const denied = (error: { data?: unknown }): never => {
         throw [401, 403, 404, 406].includes(Number(error?.data)) ? new Error('UNAUTHORIZED') : error;
@@ -98,15 +120,15 @@ export default function sender(instance: Instance) {
 
         /**
          * Capacidades de la sesión que comparten las entidades —leer y escribir el engine, resolver
-         * identificadores, metadatos, imágenes en caché, presencia y rechazos de permiso—; no forman
-         * parte de la API.
+         * identificadores, metadatos, imágenes en caché, presencia, rechazos de permiso y acuses—; no
+         * forman parte de la API.
          * Session capabilities shared by the entities —engine reads and writes, identifier
-         * resolution, metadata, cached images, presence and permission rejections—; they are not part
-         * of the API.
+         * resolution, metadata, cached images, presence, permission rejections and receipts—; they are
+         * not part of the API.
          *
          * @internal
          */
-        static readonly [internal] = { read, write, resolve, metadata, picture, awake, denied };
+        static readonly [internal] = { read, write, resolve, metadata, picture, awake, denied, receipts };
 
         /**
          * Envío base: resuelve el chat, cita si hay `mid`, traduce las menciones al LID en los grupos
@@ -201,9 +223,16 @@ export default function sender(instance: Instance) {
             return Sender.#send(cid, { poll: { name: input.content, values: input.options.map((option) => option.content), selectableCount: extra.multiple ? 0 : 1 } }, extra);
         }
 
-        /** Envía tarjetas de contacto. / Sends contact cards. */
-        static vcard(cid: string, contacts: { name: string; phone: string }[], extra?: Extra): Promise<Message> {
-            return Sender.#send(cid, { contacts: { contacts: contacts.map((entry) => ({ displayName: entry.name, vcard: `BEGIN:VCARD\nVERSION:3.0\nFN:${entry.name}\nTEL;type=CELL;waid=${entry.phone.replace(/\D+/g, '')}:${entry.phone}\nEND:VCARD` })) } }, extra);
+        /**
+         * Envía tarjetas de contacto: con nombre y teléfono arma la vCard; un texto vCard se envía tal
+         * cual, con el nombre de su `FN`, y conserva el correo, la empresa y lo demás que traiga.
+         * Sends contact cards: with name and phone it builds the vCard; a vCard text is sent unchanged,
+         * named after its `FN`, keeping the email, the company and anything else it carries.
+         */
+        static vcard(cid: string, contacts: ({ name: string; phone: string } | string)[], extra?: Extra): Promise<Message> {
+            return Sender.#send(cid, { contacts: { contacts: contacts.map((entry) => (typeof entry === 'string'
+                ? { displayName: entry.match(/^FN[^:\n]*:(.*)$/m)?.[1]?.trim() ?? '', vcard: entry }
+                : { displayName: entry.name, vcard: `BEGIN:VCARD\nVERSION:3.0\nFN:${entry.name}\nTEL;type=CELL;waid=${entry.phone.replace(/\D+/g, '')}:${entry.phone}\nEND:VCARD` })) } }, extra);
         }
 
         /** Envía un evento de calendario. / Sends a calendar event. */
@@ -259,8 +288,8 @@ export default function sender(instance: Instance) {
             return Sender.poll(cid, input, options);
         }
 
-        /** Envía tarjetas de contacto. / Sends contact cards. */
-        vcard(contacts: { name: string; phone: string }[], extra: Extra = {}): Promise<Message> {
+        /** Envía tarjetas de contacto, armadas o en texto vCard. / Sends contact cards, built or as vCard text. */
+        vcard(contacts: ({ name: string; phone: string } | string)[], extra: Extra = {}): Promise<Message> {
             const [cid, options] = this.#to(extra);
             return Sender.vcard(cid, contacts, options);
         }

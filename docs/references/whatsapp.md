@@ -34,7 +34,7 @@ The `engine` option is **required**. Every other field is optional.
 | `method`    | `'qr' \| 'otp'`                                            | `'otp'` | Picks the linking channel **only when `phone` is set**. Without `phone` it is ignored, since a PIN cannot be requested without a number. |
 | `autoclean` | `boolean`                                                  | `true`  | On a remote `loggedOut`, clears the entire engine. With `false` only `/session/creds` is removed (history is kept).             |
 | `reconnect` | `boolean \| number \| { max?: number; interval?: number }` | `true`  | Auto-reconnect policy for non-`loggedOut` closes. `interval` is in seconds. `true` retries forever every 60s.                    |
-| `sync`      | `boolean`                                                  | `false` | Downloads the **message history** on link. Contacts, credentials, LID mappings and tctokens always sync regardless of this flag. |
+| `sync`      | `boolean`                                                  | `false` | Downloads the **message history** on link. Contacts, credentials, LID mappings and tctokens always sync regardless of this flag. History is stored without `message:created` and its media is downloaded on `content()`. |
 | `device`    | `string`                                                   | `'Chrome'` | Name this session shows under the phone's *Linked devices*. With several sessions on one account it is the only thing telling them apart. Avoid `'Desktop'` together with `sync: true`: baileys 7.0.0-rc14 then advertises the retired `WIN32` platform and WhatsApp closes the handshake with 428 before the QR. |
 | `debug`     | `'silent' \| 'fatal' \| 'error' \| 'warn' \| 'info' \| 'debug' \| 'trace'` | `'silent'` | Level of baileys' internal log. `Farewell` gives the close code; the exchange that led to it only shows up at `debug` or `trace`. |
 
@@ -75,6 +75,7 @@ wa.Feed / wa.Catalog / wa.Product    // statuses, catalogs and products, publish
 await wa.me()                        // the own Contact, or null while pairing
 
 await wa.connect(callback)           // callback receives the PIN (string) or the QR (PNG Buffer)
+await wa.close({ silent? })          // hangs up and stops reconnecting without unlinking
 await wa.disconnect({ silent?, destroy? })   // unlinks the device from the phone
 
 wa.on(event, handler)                // returns the unsubscribe function
@@ -114,6 +115,19 @@ The promise resolves when the session syncs and `connection === 'open'`. It reje
 `Error('Logged out')` on `loggedOut`, or with `Error('Reconnect attempts exhausted (N)')` when the
 retry budget runs out.
 
+The socket presents itself with the WhatsApp Web version web.whatsapp.com publishes and, when it does
+not answer, with the one baileys ships.
+
+!!! info "History and `history:synced`"
+    The messages that arrive with the history are stored with their chats and contacts, but emit
+    neither `message:created` nor `message:forwarded`. On every connection `history:synced` fires
+    once, when the pending notifications and —on the first connection after linking— the recent
+    history are done; the live messages that arrive before it —pending and own ones included— wait in
+    arrival order and are emitted right after it. A reconnection without history opens on receiving
+    the pending notifications; without any signal the gate opens by itself after 30 s with no
+    history chunk nor pending message. A full history (`sync: true`) that keeps arriving afterwards
+    is stored the same way, silently.
+
 ```typescript title="Connect with QR (FileSystemEngine)" hl_lines="6 7 8"
 import { WhatsApp, FileSystemEngine } from '@arcaelas/whatsapp';
 import { writeFileSync } from 'node:fs';
@@ -137,6 +151,22 @@ const wa = new WhatsApp({
 await wa.connect((auth) => {
     console.log('Pair this code on your phone:', auth);
 });
+```
+
+### `close(options?)`
+
+```typescript
+close(options?: { silent?: boolean }): Promise<void>
+```
+
+Hangs up the socket and cancels any pending reconnect **without unlinking**: the credentials stay in
+the engine and the next `connect()` opens the same session again, with no pairing. The live messages
+the connection was still holding are emitted on close, without `history:synced`. `silent` suppresses
+the `disconnected` event for this close only.
+
+```typescript title="Pause and resume the same session"
+await wa.close();
+await wa.connect(() => null);   // no pairing: the session is still linked
 ```
 
 ### `disconnect(options?)`

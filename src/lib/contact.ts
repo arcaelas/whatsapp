@@ -6,7 +6,7 @@
  * in its getters. It inherits from `Sender` the sends to its 1:1 chat and the metadata.
  */
 
-import { BufferJSON, jidNormalizedUser, type CatalogCollection, type Contact as Raw, type Product } from 'baileys';
+import { BufferJSON, jidNormalizedUser, toNumber, type CatalogCollection, type Chat as ChatRaw, type Contact as Raw, type Product } from 'baileys';
 import sender, { internal, route, type Route } from '~/lib/sender';
 import { deserialize } from '~/lib/store';
 import type { Instance, Presence, WatchEvent } from '~/lib/whatsapp';
@@ -32,10 +32,53 @@ export default function contact(instance: Instance) {
     };
     const pool = new Map<string, Map<unknown, () => void>>();
     wa.on('connected', () => pool.forEach((_, jid) => void instance.socket.presenceSubscribe(jid).catch(() => null)));
+    /**
+     * Saca a un contacto de la agenda en el engine: la ficha pierde el nombre de agenda, y su chat
+     * 1:1 también cuando lo mostraba; ficha, chat y mensajes se conservan. Lo comparten la baja hecha
+     * con `rename(null)` y la que llega del teléfono, así las dos dejan lo mismo y avisan lo mismo:
+     * `contact:updated` y, si el chat cambió, `chat:updated` y `chat:changed` con `name`. Las bajas van
+     * en fila, así la propia y su eco no avisan dos veces.
+     * Removes a contact from the address book in the engine: the card loses the address-book name,
+     * and so does its 1:1 chat when it showed it; card, chat and messages are kept. Shared by the
+     * removal made with `rename(null)` and the one arriving from the phone, so both leave the same and
+     * report the same: `contact:updated` and, when the chat changed, `chat:updated` and `chat:changed`
+     * with `name`. Removals are queued, so the own one and its echo do not report twice.
+     *
+     * @param jid - JID canónico del contacto / Canonical contact JID
+     */
+    let queue: Promise<unknown> = Promise.resolve();
+    const forget = (jid: string): Promise<void> => {
+        const next = queue.then(async () => {
+            const [card, room] = await Promise.all([read<Raw>(`/contact/${jid}`), read<ChatRaw & { id: string }>(`/chat/${jid}`)]);
+            if (!card?.name) return;
+            const doc = { ...card, name: undefined };
+            const named = room !== null && room.name === card.name;
+            const place = room && named ? { ...room, name: undefined } : room;
+            await Promise.all([write(`/contact/${jid}`, doc), place && named && write(`/chat/${jid}`, place, toNumber(place.conversationTimestamp) * 1_000 || undefined)]);
+            const chat = new wa.Chat(place ?? { id: jid });
+            if (named) {
+                wa.emit('chat:updated', chat, wa);
+                wa.emit('chat:changed', chat, 'name', wa);
+            }
+            wa.emit('contact:updated', new wa.Contact(doc), chat, wa);
+        });
+        queue = next.catch(() => null);
+        return next;
+    };
 
     return class Contact extends Sender {
         /** Documento de baileys: `id` llega en LID o en PN según el addressing. / Baileys document: `id` arrives as LID or PN depending on addressing. */
         readonly #raw: Raw & { lastSeen?: number; presence?: Presence };
+
+        /**
+         * Las capacidades de `Sender` más la baja de la agenda, que también aplica la que llega del
+         * teléfono.
+         * The `Sender` capabilities plus the address-book removal, which also applies the one arriving
+         * from the phone.
+         *
+         * @internal
+         */
+        static readonly [internal] = { ...Sender[internal], forget };
 
         /** @param raw - Documento de baileys / Baileys document */
         constructor(raw: Raw & { lastSeen?: number; presence?: Presence }) {
@@ -144,13 +187,28 @@ export default function contact(instance: Instance) {
 
         /**
          * En la cuenta misma cambia el nombre público de WhatsApp; en otro contacto, el nombre con que
-         * la cuenta lo guarda en su agenda, igual que `name(value)` en su chat 1:1.
+         * la cuenta lo guarda en su agenda, igual que `name(value)` en su chat 1:1, y null lo saca de
+         * la agenda —la inversa de guardarlo—: la ficha, el chat y sus mensajes se conservan, sin el
+         * nombre de agenda, igual que cuando lo borra el teléfono, y avisa `contact:updated`.
          * On the account itself it changes the WhatsApp public name; on another contact, the name the
-         * account saves it with in its address book, like `name(value)` on its 1:1 chat.
+         * account saves it with in its address book, like `name(value)` on its 1:1 chat, and null
+         * removes it from the address book —the inverse of saving it—: the card, the chat and its
+         * messages are kept, without the address-book name, the same as when the phone deletes it, and
+         * it reports `contact:updated`.
          *
-         * @param name - Nombre nuevo / New name
+         * @param name - Nombre nuevo, o null para sacarlo de la agenda / New name, or null to remove it from the address book
+         * @throws UNAUTHORIZED con null en la cuenta misma / with null on the account itself
          */
-        async rename(name: string): Promise<string> {
+        rename(name: string): Promise<string>;
+        rename(name: null): Promise<null>;
+        async rename(name: string | null): Promise<string | null> {
+            if (name === null) {
+                if (this.me) throw new Error('UNAUTHORIZED');
+                await instance.socket.removeContact(this.#jid ?? this.#lid ?? jidNormalizedUser(this.#raw.id));
+                await forget(this.id);
+                Object.assign(this.#raw, { name: undefined });
+                return null;
+            }
             await (this.me ? instance.socket.updateProfileName(name) : (await this.chat()).name(name));
             Object.assign(this.#raw, this.me ? { name, notify: name } : { name });
             return name;
