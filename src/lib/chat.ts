@@ -6,7 +6,7 @@
  * `Sender`, which from a chat go to it.
  */
 
-import { jidNormalizedUser, toNumber, type Chat as Raw, type GroupMetadata } from 'baileys';
+import { getBinaryNodeChild, jidNormalizedUser, normalizeMessageContent, toNumber, type Chat as Raw, type GroupMetadata } from 'baileys';
 import type { Contact } from '~/lib/contact';
 import type { Message } from '~/lib/message';
 import sender, { internal, route, type Route, type Who } from '~/lib/sender';
@@ -15,6 +15,19 @@ import type { Instance, Presence, WatchEvent } from '~/lib/whatsapp';
 
 /** Lo que le pasa a un chat, tal como lo avisa `sub()`. / What happens to a chat, as `sub()` reports it. */
 export type ChatEvent = 'created' | 'updated' | 'deleted' | 'message' | 'joined' | 'left' | 'promoted' | 'demoted' | 'presence';
+
+/**
+ * Qué cambió en un chat, tal como lo avisa `chat:changed`: el nombre o asunto, la descripción, la
+ * foto, quién envía (`announce`) o edita la info (`restrict`) en un grupo, los mensajes temporales,
+ * la marca de leído o no leído y el vaciado desde esta sesión.
+ * What changed in a chat, as `chat:changed` reports it: the name or subject, the description, the
+ * picture, who sends (`announce`) or edits the info (`restrict`) in a group, the disappearing
+ * messages, the read or unread mark and the clearing from this session.
+ */
+export type ChatChange = 'name' | 'description' | 'photo' | 'announce' | 'restrict' | 'ephemeral' | 'unread' | 'cleared';
+
+/** Fin de un silencio sin vencimiento: la fecha más lejana que admite `Date`. / End of a mute without expiration: the farthest date `Date` admits. */
+const FOREVER = new Date(8.64e15).toISOString();
 
 /**
  * Chat ligado a la sesión viva: el `Chat` de baileys se guarda íntegro y privado, y su
@@ -39,6 +52,9 @@ export default function chat(instance: Instance) {
         if (code === undefined) throw new Error('UNAUTHORIZED');
         return `https://chat.whatsapp.com/${code}`;
     };
+    /** Suscripciones a la presencia de cada grupo; WhatsApp las olvida al reconectar y se vuelven a pedir. / Subscriptions to each group's presence; WhatsApp forgets them on reconnect and they are requested again. */
+    const watched = new Map<string, number>();
+    wa.on('connected', () => watched.forEach((_, jid) => void instance.socket.presenceSubscribe(jid).catch(() => null)));
 
     return class Chat extends Sender {
         /** `Chat` de baileys: `id` es el JID, el LID o el `@g.us`. / Baileys `Chat`: `id` is the JID, the LID or the `@g.us`. */
@@ -89,8 +105,9 @@ export default function chat(instance: Instance) {
          * el evento `chat:*` que corresponde; el eco que llega después ya no encuentra diferencia y no
          * lo repite. Un chat que no está guardado sólo cambia en la instancia.
          * Applies the change to the instance and to the stored document as soon as WhatsApp accepts
-         * it, and emits the matching `chat:*` event; the echo arriving later finds no difference and
-         * does not repeat it. A chat that is not stored only changes in the instance.
+         * it, and emits the matching `chat:*` event, with its reason in `chat:changed`; the echo
+         * arriving later finds no difference and does not repeat it. A chat that is not stored only
+         * changes in the instance.
          *
          * @param patch - Campos del `Chat` de baileys / Fields of the baileys `Chat`
          */
@@ -99,7 +116,7 @@ export default function chat(instance: Instance) {
             const current = await read<Raw & { id: string }>(`/chat/${this.#id}`);
             if (current === null) return;
             const doc = { ...current, ...patch, id: current.id };
-            const muted = (raw: Partial<Raw>) => toNumber(raw.muteEndTime) > Date.now();
+            const muted = (raw: Partial<Raw>) => toNumber(raw.muteEndTime) === -1 || toNumber(raw.muteEndTime) > Date.now();
             await write(`/chat/${this.#id}`, doc, toNumber(current.conversationTimestamp) * 1_000 || undefined);
             [
                 'pinned' in patch && Boolean(toNumber(patch.pinned)) !== Boolean(toNumber(current.pinned)) && (toNumber(patch.pinned) ? 'chat:pinned' : 'chat:unpinned'),
@@ -107,6 +124,11 @@ export default function chat(instance: Instance) {
                 'muteEndTime' in patch && muted(patch) !== muted(current) && (muted(patch) ? 'chat:muted' : 'chat:unmuted'),
                 (['name', 'description', 'ephemeralExpiration'] as const).some((field) => field in patch && patch[field] !== current[field]) && 'chat:updated',
             ].filter((event): event is 'chat:pinned' => Boolean(event)).forEach((event) => wa.emit(event, new Chat(doc), wa));
+            [
+                ...(['name', 'description'] as const).filter((field) => field in patch && patch[field] !== current[field]),
+                'ephemeralExpiration' in patch && (patch.ephemeralExpiration ?? 0) !== (current.ephemeralExpiration ?? 0) && 'ephemeral',
+                typeof patch.unreadCount === 'number' && patch.unreadCount <= 0 && Boolean(patch.unreadCount) !== Boolean(current.unreadCount) && 'unread',
+            ].filter((change): change is ChatChange => Boolean(change)).forEach((change) => wa.emit('chat:changed', new Chat(doc), change, wa));
         }
 
         /** JID completo: el del teléfono en un 1:1, `@g.us` en un grupo, el LID si no está mapeado; el mismo formato que `contact.id` y `msg.cid`. / Full JID: the phone's on a 1:1, `@g.us` on a group, the LID when unmapped; the same format as `contact.id` and `msg.cid`. */
@@ -223,16 +245,26 @@ export default function chat(instance: Instance) {
                 });
         }
 
-        /** Sin argumento, la fecha ISO hasta la que está silenciado, o null; con ella lo silencia, y false lo reactiva. / With no argument, the ISO date it stays muted until, or null; with one it mutes it, and false unmutes it. */
+        /**
+         * Sin argumento, la fecha ISO hasta la que está silenciado, o null; un silencio para siempre
+         * devuelve la fecha más lejana de `Date` (`+275760-09-13T00:00:00.000Z`). Con una fecha lo
+         * silencia hasta ella, con true para siempre —como «Siempre» en WhatsApp— y false lo reactiva.
+         * With no argument, the ISO date it stays muted until, or null; a mute forever returns the
+         * farthest `Date` (`+275760-09-13T00:00:00.000Z`). With a date it mutes it until then, with
+         * true forever —like WhatsApp's «Always»— and false unmutes it.
+         *
+         * @param until - Fecha de fin, true para siempre o false para reactivar / End date, true for forever or false to unmute
+         */
         muted(): string | null;
-        muted(until: string | number | Date | false): Promise<string | null>;
-        muted(until?: string | number | Date | false): string | null | Promise<string | null> {
+        muted(until: string | number | Date | boolean): Promise<string | null>;
+        muted(until?: string | number | Date | boolean): string | null | Promise<string | null> {
             if (until === undefined) {
                 const end = toNumber(this.#raw.muteEndTime);
-                return end > Date.now() ? new Date(end).toISOString() : null;
+                return end === -1 ? FOREVER : end > Date.now() ? new Date(end).toISOString() : null;
             }
-            const end = until === false ? 0 : new Date(until).getTime();
-            return instance.socket.chatModify({ mute: end > Date.now() ? end : null }, this.#id).then(() => this.#save({ muteEndTime: end > Date.now() ? end : null })).then(() => this.muted());
+            const end = until === true ? -1 : until === false ? 0 : new Date(until).getTime();
+            const value = end === -1 || end > Date.now() ? end : null;
+            return instance.socket.chatModify({ mute: value }, this.#id).then(() => this.#save({ muteEndTime: value })).then(() => this.muted());
         }
 
         /**
@@ -293,10 +325,31 @@ export default function chat(instance: Instance) {
             return wa.Message.list(this.#id, offset, limit);
         }
 
-        /** Vacía los mensajes en la cuenta y en el engine, conservando el chat. / Clears the messages on the account and in the engine, keeping the chat. */
+        /**
+         * Vacía los mensajes en la cuenta y en el engine, conservando el chat, y lo avisa en
+         * `chat:changed` con `cleared`; baileys no informa el vaciado hecho desde el teléfono.
+         * Clears the messages on the account and in the engine, keeping the chat, and reports it in
+         * `chat:changed` with `cleared`; baileys does not report a clearing made from the phone.
+         */
         async clear(): Promise<boolean> {
             await instance.socket.chatModify({ clear: true, lastMessages: await tail(this.#id) }, this.#id).catch(() => null);
-            return engine.unset(`/chat/${this.#id}/message`);
+            const cleared = await engine.unset(`/chat/${this.#id}/message`);
+            wa.emit('chat:changed', this, 'cleared', wa);
+            return cleared;
+        }
+
+        /**
+         * Sale del grupo y conserva el chat y sus mensajes, que quedan de sólo lectura como en
+         * WhatsApp; `delete()` además los borra. La salida llega después en `chat:left`.
+         * Leaves the group keeping the chat and its messages, which stay read-only as in WhatsApp;
+         * `delete()` also drops them. The departure arrives afterwards in `chat:left`.
+         *
+         * @throws UNAUTHORIZED en un 1:1 o fuera del grupo / on a 1:1 or outside the group
+         */
+        async leave(): Promise<boolean> {
+            await instance.socket.groupLeave(this.#group).catch(denied);
+            groups.delete(this.#id);
+            return true;
         }
 
         /**
@@ -388,9 +441,32 @@ export default function chat(instance: Instance) {
             return result.filter((entry) => entry.status === '200').length;
         }
 
-        /** Enlace de invitación vigente. / Current invite link. */
-        async invite(): Promise<string> {
-            return link(await instance.socket.groupInviteCode(this.#group).catch(denied));
+        /**
+         * Sin argumentos, el enlace de invitación vigente. Con participantes los agrega como `add()` y,
+         * a quien su privacidad no deja agregar, le envía por mensaje la invitación al grupo con el
+         * código que WhatsApp devuelve para esa persona, como hace WhatsApp al agregar; devuelve a
+         * cuántos agregó o invitó.
+         * With no arguments, the current invite link. With participants it adds them like `add()`
+         * and, to whoever's privacy forbids being added, it sends by message the group invitation with
+         * the code WhatsApp returns for that person, as WhatsApp does when adding; it returns how many
+         * it added or invited.
+         *
+         * @param who - Participantes / Participants
+         * @throws UNAUTHORIZED en un 1:1, sin permiso o fuera del grupo / on a 1:1, without permission or outside the group
+         */
+        invite(): Promise<string>;
+        invite(...who: Who[]): Promise<number>;
+        async invite(...who: Who[]): Promise<string | number> {
+            const group = this.#group;
+            if (who.length === 0) return link(await instance.socket.groupInviteCode(group).catch(denied));
+            const result = await instance.socket.groupParticipantsUpdate(group, await Chat.#targets(who), 'add').catch(denied);
+            groups.delete(this.#id);
+            const pending = result.flatMap((entry) => {
+                const request = entry.status === '403' && entry.content ? getBinaryNodeChild(entry.content, 'add_request') : undefined;
+                return request?.attrs.code ? [{ jid: entry.content?.attrs.phone_number ?? entry.jid, code: request.attrs.code, expiration: Number(request.attrs.expiration) || 0 }] : [];
+            });
+            const sent = await Promise.all(pending.map((entry) => instance.socket.sendMessage(entry.jid, { groupInvite: { jid: group, subject: this.name(), inviteCode: entry.code, inviteExpiration: entry.expiration, text: '' } }).then(Boolean, () => false)));
+            return result.filter((entry) => entry.status === '200').length + sent.filter(Boolean).length;
         }
 
         /** Anula el enlace y devuelve el nuevo. / Revokes the link and returns the new one. */
@@ -416,23 +492,31 @@ export default function chat(instance: Instance) {
 
         /**
          * Se suscribe a todo lo que le pasa al chat: se crea, cambia, se borra, llega un mensaje —en
-         * `message`—, entran, salen, suben o bajan participantes —en `contacts`— o, en un 1:1, el
-         * contacto cambia su presencia —en `presence`—. La presencia se pide a WhatsApp de fondo.
+         * `message`—, entran, salen, suben o bajan participantes —en `contacts`— o alguien cambia su
+         * presencia —en `presence`, con quién en `contact`—: el contacto en un 1:1 y cualquier
+         * participante en un grupo. La presencia se pide a WhatsApp de fondo y se vuelve a pedir en
+         * cada reconexión.
          * Subscribes to everything that happens to the chat: created, updated, deleted, a message
-         * arrives —in `message`—, participants join, leave, are promoted or demoted —in `contacts`— or,
-         * on a 1:1, the contact changes presence —in `presence`—. Presence is requested in the background.
+         * arrives —in `message`—, participants join, leave, are promoted or demoted —in `contacts`— or
+         * someone changes presence —in `presence`, with who in `contact`—: the contact on a 1:1 and any
+         * participant on a group. Presence is requested in the background and requested again on every
+         * reconnection.
          *
          * @param handler - Recibe cada cambio / Receives every change
          * @returns Función para desuscribirse / Function to unsubscribe
          */
-        sub(handler: (event: WatchEvent<ChatEvent, Chat> & { message?: Message; contacts?: Contact[]; presence?: Presence }) => void): () => void {
+        sub(handler: (event: WatchEvent<ChatEvent, Chat> & { message?: Message; contacts?: Contact[]; contact?: Contact; presence?: Presence }) => void): () => void {
             const mine = (room: Chat) => room.#id === this.#id;
+            const group = this.type === 'group' ? this.#id : null;
             let presence: (() => void) | undefined;
             let active = true;
-            if (this.type === 'contact') {
+            if (group === null) {
                 void this.#person().then((person) => {
-                    if (active) presence = person.sub((event) => ['online', 'offline', 'typing', 'recording'].includes(event.name) && handler({ name: 'presence', payload: this, presence: event.name as Presence }));
+                    if (active) presence = person.sub((event) => ['online', 'offline', 'typing', 'recording'].includes(event.name) && handler({ name: 'presence', payload: this, contact: event.payload, presence: event.name as Presence }));
                 }, () => null);
+            } else {
+                watched.set(group, (watched.get(group) ?? 0) + 1);
+                void instance.socket.presenceSubscribe(group).catch(() => null);
             }
             const off = [
                 wa.on('chat:created', (room) => mine(room) && handler({ name: 'created', payload: room })),
@@ -440,8 +524,14 @@ export default function chat(instance: Instance) {
                 ...(['chat:updated', 'chat:pinned', 'chat:unpinned', 'chat:archived', 'chat:unarchived', 'chat:muted', 'chat:unmuted'] as const).map((name) => wa.on(name, (room) => mine(room) && handler({ name: 'updated', payload: room }))),
                 ...(['joined', 'left', 'promoted', 'demoted'] as const).map((name) => wa.on(`chat:${name}`, (room, contacts) => mine(room) && handler({ name, payload: room, contacts }))),
                 wa.on('message:created', (message, room) => mine(room) && handler({ name: 'message', payload: room, message })),
+                ...(group ? [wa.on('chat:presence', (room, contact, found) => mine(room) && handler({ name: 'presence', payload: room, contact, presence: found }))] : []),
             ];
             return () => {
+                if (active && group) {
+                    const left = (watched.get(group) ?? 1) - 1;
+                    if (left > 0) watched.set(group, left);
+                    else watched.delete(group);
+                }
                 active = false;
                 presence?.();
                 off.forEach((unsubscribe) => unsubscribe());
@@ -483,11 +573,23 @@ export default function chat(instance: Instance) {
         }
 
         /**
-         * @param invite - Enlace o código de invitación / Invite link or code
-         * @returns El grupo, o null si el enlace no sirve / The group, or null when the link is invalid
+         * Entra a un grupo por su enlace o código, o acepta la invitación recibida por mensaje —la que
+         * avisa `chat:invited`—, que queda vencida en su timeline como en WhatsApp. WhatsApp no tiene
+         * forma de rechazar una invitación: basta con no aceptarla.
+         * Joins a group by its link or code, or accepts the invitation received by message —the one
+         * `chat:invited` reports—, which ends up expired in its timeline as in WhatsApp. WhatsApp has
+         * no way to decline an invitation: not accepting it is enough.
+         *
+         * @param invite - Enlace, código o mensaje con la invitación / Link, code or message carrying the invitation
+         * @returns El grupo, o null si la invitación no sirve / The group, or null when the invitation is invalid
          */
-        static async join(invite: string): Promise<Chat | null> {
-            const jid = await instance.socket.groupAcceptInvite(invite.split('/').pop()?.split('?')[0] ?? invite).catch(() => null);
+        static async join(invite: string | Message): Promise<Chat | null> {
+            const origin = typeof invite === 'string' ? null : wa.Message[internal].origin(invite);
+            const card = normalizeMessageContent(origin?.message)?.groupInviteMessage;
+            const jid = typeof invite === 'string'
+                ? await instance.socket.groupAcceptInvite(invite.split('/').pop()?.split('?')[0] ?? invite).catch(() => null)
+                : origin && card?.groupJid && card.inviteCode ? await instance.socket.groupAcceptInviteV4(origin.key, { ...card, inviteExpiration: toNumber(card.inviteExpiration) }).catch(() => null)
+                : null;
             return jid ? new this((await read<Raw & { id: string }>(`/chat/${jid}`)) ?? { id: jid, conversationTimestamp: Math.floor(Date.now() / 1_000) }) : null;
         }
     };
