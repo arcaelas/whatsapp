@@ -12,6 +12,7 @@ All notable changes to `@arcaelas/whatsapp` will be documented in this file.
 - **Acuses por destinatario**: `msg.receipts()` y `feed.receipts()` devuelven `{ contact, status, delivered_at, read_at, played_at }` de cada destinatario de un mensaje propio o de quien vio un estado propio, guardados bajo `<ruta>/receipt/<jid>`; `message:receipt` avisa cada nivel nuevo y `feed:viewed` la primera vista de un estado propio.
 - **Invitaciones a grupos**: `chat:invited` `(chat, inviter, { code, expires_at, message }, wa)` al recibir una invitación por mensaje; `wa.Chat.join(message)` la acepta; `chat.invite(...who)` agrega y envía la invitación por mensaje a quien su privacidad no deja agregar.
 - **`chat.leave()`**: sale del grupo conservando el chat y sus mensajes.
+- **`contact.rename(null)`** saca al contacto de la agenda con `removeContact`, la inversa de guardarlo. La baja que llega del teléfono ahora también se procesa, y los dos sentidos dejan lo mismo —la ficha sin su nombre de agenda, y el chat 1:1 también cuando lo mostraba; ficha, chat y mensajes se conservan— y emiten lo mismo: `contact:updated` y, si el chat cambió, `chat:updated` y `chat:changed` con `name`.
 - **Eventos de motivo**, junto a `message:updated` y `chat:updated`: `message:edited`, `message:pinned`, `message:unpinned`, `message:voted` (votante y nombres de las opciones), `message:responded` (respuesta e invitados) y `chat:changed` con `name`, `description`, `photo`, `announce`, `restrict`, `ephemeral`, `unread` o `cleared`.
 - **vCard en texto**: `vcard()` acepta el texto de una vCard y lo envía tal cual, con el nombre de su `FN`; `VCard.contacts[]` expone `email`.
 - **Silencio para siempre**: `chat.muted(true)`; se lee como la fecha más lejana de `Date`, también cuando se puso desde el teléfono.
@@ -22,7 +23,7 @@ All notable changes to `@arcaelas/whatsapp` will be documented in this file.
 
 - **El historial se guarda en silencio**: los mensajes de `messaging-history.set` ya no emiten `message:created` ni `message:forwarded`.
 - **El media no se descarga al llegar**, ni en mensajes ni en estados: `content()` lo descarga la primera vez y lo guarda; `stream()` no cambia.
-- **Los marcadores de texto cifrado** («Message absent from node») ya no se guardan ni se anuncian; el mensaje reenviado se guarda bajo el chat del teléfono aunque llegue sin `remoteJidAlt`.
+- **Los mensajes que no se pudieron descifrar no se guardan ni se anuncian**: todo stub `CIPHERTEXT` sin contenido —«Message absent from node», «Bad MAC» o cualquier otro— se omite, conservando el mapeo LID ↔ teléfono que trae; el reenvío o el reintento con el mismo id se guarda bajo el chat del teléfono, aunque llegue sin `remoteJidAlt`, y se anuncia por la puerta de la conexión como cualquier mensaje en vivo.
 - **`connect()` usa la versión de WhatsApp Web** que publica web.whatsapp.com y, si no responde, la de baileys.
 
 ## [9.0.0] - 2026-09-27

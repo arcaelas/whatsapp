@@ -154,7 +154,7 @@ interface Contact {           // baileys Contact
     id: string;               // LID or phone JID, as baileys delivered it
     lid?: string;             // LID when known
     phoneNumber?: string;     // phone JID when known
-    name?: string;            // address-book name
+    name?: string;            // address-book name; dropped when the contact leaves the address book
     notify?: string;          // push name set by the contact
     username?: string;        // username, when WhatsApp sends it
     verifiedName?: string;    // verified business name

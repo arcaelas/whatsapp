@@ -381,7 +381,8 @@ export default class WhatsApp {
                  * announces what it held without emitting `history:synced`.
                  */
                 const gate = { offline: false, history: false, syncing: false, synced: false, timer: undefined as ReturnType<typeof setTimeout> | undefined, held: [] as (() => void)[] };
-                const archive = new WeakSet<WAMessage>();
+                /** Mensajes y fichas que llegaron con el historial: se guardan sin anunciarse. / Messages and cards that arrived with the history: stored without being announced. */
+                const archive = new WeakSet<object>();
                 const release = (reason: 'signal' | 'timeout' | 'close') => {
                     chain = chain.then(() => {
                         if (!gate.synced && (reason !== 'signal' || (gate.offline && gate.history))) {
@@ -532,7 +533,7 @@ export default class WhatsApp {
                 socket.ev.on('messaging-history.set', ({ chats, contacts, messages, syncType, progress }) => {
                     gate.syncing = true;
                     arm();
-                    messages.forEach((msg) => archive.add(msg));
+                    [...messages, ...contacts].forEach((row) => archive.add(row));
                     socket.ev.emit('contacts.upsert', contacts);
                     socket.ev.emit('chats.upsert', chats);
                     socket.ev.emit('messages.upsert', { messages, type: 'append' });
@@ -541,10 +542,24 @@ export default class WhatsApp {
                         release('signal');
                     }
                 });
+                /**
+                 * Fichas que llegan o cambian. Una acción de agenda sin nombre —la que deja
+                 * `removeContact`, desde el teléfono o desde `contact.rename(null)`— es una baja de la
+                 * agenda: se aplica igual en los dos sentidos y no crea la ficha si no existía. Las
+                 * fichas del historial sin nombre no son bajas.
+                 * Cards that arrive or change. An address-book action without a name —the one
+                 * `removeContact` leaves, from the phone or from `contact.rename(null)`— is a removal
+                 * from the address book: it is applied the same way in both directions and does not
+                 * create the card when missing. History cards without a name are not removals.
+                 */
                 socket.ev.on('contacts.upsert', (rows) => {
                     chain = chain.then(async () => {
                         for (const row of rows) {
                             const id = await canonical(row.id);
+                            if ('username' in row && !row.name && !row.username && !archive.has(row)) {
+                                await this.Contact[internal].forget(id);
+                                continue;
+                            }
                             const lid = row.lid ?? (row.id.endsWith('@lid') ? row.id : undefined);
                             const { current, doc, changed } = await patch<ContactRaw>(`/contact/${id}`, { ...row, lid, phoneNumber: pn(id, row.phoneNumber) }, true);
                             if (changed) {
@@ -693,7 +708,7 @@ export default class WhatsApp {
                     if (notified || type === 'append') arm();
                     chain = chain.then(async () => {
                         for (const msg of messages) {
-                            const placeholder = !msg.message && msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT && msg.messageStubParameters?.[0] === 'Message absent from node';
+                            const placeholder = !msg.message && msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT;
                             const content = (normalizeMessageContent(msg.message) ?? {});
                             const kind = getContentType(content);
                             const protocol = content.protocolMessage;

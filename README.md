@@ -118,7 +118,7 @@ Las entidades se publican en el primer `connect`, cuando el socket ya existe —
 
 ### La cuenta: `wa.me()`
 
-La cuenta es un contacto más: `await wa.me()` devuelve el `Contact` propio (`me` es `true`), o `null` mientras no hay usuario. En él `rename()` cambia el nombre público; en otro contacto cambia el nombre de agenda, igual que `chat.name(value)` en su 1:1. `content(value)`, `photo(value)` y `online()` sólo funcionan en él; en otro contacto rechazan con `UNAUTHORIZED`.
+La cuenta es un contacto más: `await wa.me()` devuelve el `Contact` propio (`me` es `true`), o `null` mientras no hay usuario. En él `rename()` cambia el nombre público; en otro contacto cambia el nombre de agenda, igual que `chat.name(value)` en su 1:1, y `rename(null)` lo saca de la agenda. `content(value)`, `photo(value)` y `online()` sólo funcionan en él; en otro contacto rechazan con `UNAUTHORIZED`.
 
 ```ts
 const yo = await wa.me();
@@ -159,6 +159,7 @@ if (person) {
     await person.photo();          // foto de perfil, Buffer; vacío si no tiene o la oculta
     await person.content();        // biografía; se consulta a WhatsApp a lo sumo cada 24 h y se guarda en el engine
     await person.rename('Juan');   // nombre de agenda, igual que chat.name('Juan'); en wa.me(), el público
+    await person.rename(null);     // lo saca de la agenda, igual que si lo borra el teléfono; ficha, chat y mensajes se conservan
     await person.chat();
     await person.catalog();        // sus Catalog, uno por colección
     await person.metadata('edad', 18);   // { edad: 18 }; metadata('edad') → 18

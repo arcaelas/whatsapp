@@ -68,7 +68,7 @@ wa.on('error',        (error) => console.error(error.code, error.message));
 | Event              | Signature                  | Fires when…                                                            |
 | ------------------ | -------------------------- | ---------------------------------------------------------------------- |
 | `contact:created`  | `[contact, chat, wa]`      | A new contact is upserted, or auto-created from an inbound message.    |
-| `contact:updated`  | `[contact, chat, wa]`      | A contact's name, notify, image, status or LID changes; also when `content()` reads a bio different from the stored one. |
+| `contact:updated`  | `[contact, chat, wa]`      | A contact's name, notify, image, status or LID changes; also when `content()` reads a bio different from the stored one, and when the contact leaves the address book —from the phone or with `rename(null)`—: the card stays without its address-book name. |
 | `contact:deleted`  | `[contact, wa]`            | A contact card leaves the engine: the one stored under the LID, once WhatsApp reveals its phone and the card merges into the phone's. |
 | `contact:presence` | `[contact, action, wa]`    | Someone came online, went offline, is typing or recording. Only arrives for contacts subscribed with `contact.sub()`; `action` is one of `online`, `offline`, `typing`, `recording` —stopping typing or recording arrives as `online`—, and `offline` stores the contact's last seen in `contact.seen`. |
 

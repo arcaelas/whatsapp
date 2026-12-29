@@ -138,6 +138,7 @@ await person.content('Hola');          // rechaza con UNAUTHORIZED
 
 ```typescript
 rename(name: string): Promise<string>
+rename(name: null): Promise<null>
 ```
 
 En la cuenta misma cambia el nombre público de WhatsApp. En otro contacto cambia el nombre con que
@@ -146,9 +147,19 @@ la cuenta lo guarda en su agenda, igual que [`chat.name(value)`](chat.es.md#name
 Devuelve el nombre. El asunto de un grupo no es el nombre de un contacto: se cambia con
 `chat.name(value)` y exige permiso.
 
+`rename(null)` saca al contacto de la agenda de la cuenta —la inversa de guardarlo, con el
+`removeContact` de baileys— y deja el motor exactamente como cuando lo borra el teléfono: la ficha
+pierde su `name` de agenda, y el chat 1:1 también cuando lo mostraba, mientras ficha, chat y mensajes
+se conservan, así `name` cae al nombre público. Los dos sentidos emiten los mismos eventos, una vez:
+`contact:updated` y, si el chat cambió, `chat:updated` y `chat:changed` con `name`. En la cuenta misma
+rechaza con `UNAUTHORIZED`. La baja llega del teléfono como una acción de agenda sin nombre; si
+WhatsApp alguna vez mandara en ella el nombre anterior, baileys no daría forma de distinguirla de una
+edición.
+
 ```typescript title="rename.ts"
 await (await wa.me())?.rename('Ventas');   // perfil público
 await person.rename('Juan del taller');    // agenda de la cuenta
+await person.rename(null);                 // lo saca de la agenda; ficha, chat y mensajes se conservan
 ```
 
 ### `photo()` / `photo(value)`

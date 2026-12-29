@@ -156,7 +156,7 @@ interface Contact {           // Contact de baileys
     id: string;               // LID o JID de teléfono, tal como lo entregó baileys
     lid?: string;             // LID cuando se conoce
     phoneNumber?: string;     // JID de teléfono cuando se conoce
-    name?: string;            // nombre de agenda
+    name?: string;            // nombre de agenda; se quita cuando el contacto sale de la agenda
     notify?: string;          // nombre público que puso el contacto
     username?: string;        // nombre de usuario, cuando WhatsApp lo envía
     verifiedName?: string;    // nombre verificado de negocio

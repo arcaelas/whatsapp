@@ -137,6 +137,7 @@ await person.content('Hi');            // rejects with UNAUTHORIZED
 
 ```typescript
 rename(name: string): Promise<string>
+rename(name: null): Promise<null>
 ```
 
 On the account itself it changes the WhatsApp public name. On another contact it changes the name the
@@ -145,9 +146,19 @@ account saves it with in its address book, like [`chat.name(value)`](chat.md#nam
 It returns the name. A group subject is not a contact name: it is changed with `chat.name(value)` and
 needs permission.
 
+`rename(null)` removes the contact from the account's address book —the inverse of saving it, with
+baileys' `removeContact`— and leaves the engine exactly as when the phone deletes it: the card loses
+its address-book `name` and so does the 1:1 chat when it showed it, while card, chat and messages are
+kept, so `name` falls back to the public name. Both directions emit the same events, once:
+`contact:updated` and, when the chat changed, `chat:updated` and `chat:changed` with `name`. On the
+account itself it rejects with `UNAUTHORIZED`. A removal arrives from the phone as an address-book
+action without a name; if WhatsApp ever sent the old name in it, baileys would give no way to tell it
+apart from an edit.
+
 ```typescript title="rename.ts"
 await (await wa.me())?.rename('Sales');    // public profile
 await person.rename('John from the shop'); // the account's address book
+await person.rename(null);                 // removes it from the address book; card, chat and messages stay
 ```
 
 ### `photo()` / `photo(value)`
