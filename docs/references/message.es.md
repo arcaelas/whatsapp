@@ -410,11 +410,6 @@ cifra el voto.
     vacía retira el voto); la respuesta a un evento emite `message:responded` con `'yes'`, `'no'` o
     `'maybe'` y los acompañantes.
 
-!!! warning "`select()` es best-effort"
-    Los votos emitidos se cifran y se retransmiten correctamente, pero WhatsApp **no** propaga un
-    voto emitido desde un dispositivo vinculado (companion), que es lo que esta librería es. Los
-    votos entrantes se descifran bien; tu propio voto puede no aparecer en otros dispositivos.
-
 ---
 
 ## Ubicación
@@ -499,8 +494,8 @@ respuesta con el nombre del contacto, en orden de llegada: `{ name, contact, res
 `select(value, guests?)` responde desde la cuenta con `'yes'`, `'no'` o `'maybe'`, más acompañantes
 cuando el evento los admite; rechaza con `ERR_EVENT_OPTION` con una respuesta desconocida o
 acompañantes que no corresponden —con `'no'` o en un evento sin acompañantes— y con
-`ERR_EVENT_SECRET` cuando el mensaje no trae el secreto con que se cifra la respuesta. Como el voto
-de una encuesta, WhatsApp puede no propagar la respuesta enviada desde un dispositivo vinculado. Las
+`ERR_EVENT_SECRET` cuando el mensaje no trae el secreto con que se cifra la respuesta. Que el
+teléfono muestre la respuesta enviada desde esta librería aún no está verificado. Las
 respuestas llegan cifradas y se suman a su timeline tal como
 las emitió baileys, junto con la respuesta descifrada con el secreto del evento al llegar, y emiten
 `message:updated` sobre el `Event`; sólo una respuesta que no se pudo descifrar entonces se reintenta
