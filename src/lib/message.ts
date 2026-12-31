@@ -23,6 +23,7 @@ import {
     proto,
     sha256,
     toNumber,
+    type BinaryNode,
     type LIDMapping,
     type MessageUserReceiptUpdate,
     type WAMessage,
@@ -151,16 +152,18 @@ export default function message(instance: Instance) {
         return found.imageMessage ?? found.videoMessage ?? found.ptvMessage ?? found.audioMessage ?? found.stickerMessage ?? found.documentMessage ?? null;
     };
     const bytes = (value: Uint8Array | string | null | undefined) => (value instanceof Uint8Array && value.length ? Buffer.from(value) : typeof value === 'string' && value ? Buffer.from(value, 'base64') : null);
-    const relay = async (msg: Message, jid: string, sent: WAMessage) => {
-        await instance.socket.relayMessage(jid, sent.message!, { messageId: sent.key.id! });
+    const relay = async (msg: Message, jid: string, sent: WAMessage, nodes?: BinaryNode[]) => {
+        await instance.socket.relayMessage(jid, sent.message!, { messageId: sent.key.id!, additionalNodes: nodes });
         instance.socket.ev.emit('messages.upsert', { messages: [sent], type: 'append' });
         timeline_of(msg).push(sent);
     };
     /**
      * Responde una encuesta o un evento: cifra la respuesta con el secreto del mensaje y la enruta con
-     * la identidad LID propia cuando el chat la usa, como lo hace WhatsApp.
+     * la identidad LID propia cuando el chat la usa, como lo hace WhatsApp. El voto lleva el nodo
+     * `<meta polltype="vote">` de WhatsApp Web: sin él WhatsApp lo acepta pero el teléfono no lo muestra.
      * Answers a poll or an event: encrypts the answer with the message secret and routes it with the
-     * own LID identity when the chat uses it, the way WhatsApp does.
+     * own LID identity when the chat uses it, the way WhatsApp does. A vote carries the WhatsApp Web
+     * `<meta polltype="vote">` node: without it WhatsApp accepts it but the phone does not show it.
      */
     const answer = async (msg: Message, key: Uint8Array, label: 'Poll Vote' | 'Event Response', encoded: Uint8Array, wrap: (creation: WAMessageKey, sealed: { encPayload: Uint8Array; encIv: Uint8Array }) => proto.IMessage): Promise<boolean> => {
         const { socket } = instance;
@@ -177,7 +180,7 @@ export default function message(instance: Instance) {
             iv,
             Buffer.from(`${msg.id}\x00${voter}`),
         );
-        await relay(msg, dest, generateWAMessageFromContent(dest, wrap(dest === msg.cid ? origin.key : { ...origin.key, remoteJid: dest }, { encPayload: sealed, encIv: iv }), { userJid: own() }));
+        await relay(msg, dest, generateWAMessageFromContent(dest, wrap(dest === msg.cid ? origin.key : { ...origin.key, remoteJid: dest }, { encPayload: sealed, encIv: iv }), { userJid: own() }), label === 'Poll Vote' ? [{ tag: 'meta', attrs: { polltype: 'vote' } }] : undefined);
         return true;
     };
 
@@ -806,9 +809,8 @@ export default function message(instance: Instance) {
 
         /**
          * Vota con uno o varios índices, y `[]` retira el voto; lo cifra y lo enruta como WhatsApp.
-         * WhatsApp no siempre propaga el voto emitido desde un dispositivo vinculado.
          * Votes with one or more indexes, and `[]` withdraws the vote; it encrypts and routes it like
-         * WhatsApp. WhatsApp does not always propagate a vote cast from a linked device.
+         * WhatsApp.
          *
          * @param index - Índice o índices de la opción / Option index or indexes
          * @returns true cuando el voto salió / true when the vote was relayed

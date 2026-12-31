@@ -409,11 +409,6 @@ vote is encrypted with.
     list withdraws the vote); an event response emits `message:responded` with `'yes'`, `'no'` or
     `'maybe'` and the extra guests.
 
-!!! warning "`select()` is best-effort"
-    Emitted votes are encrypted and relayed correctly, but WhatsApp does **not** propagate a vote
-    cast from a linked (companion) device, which is what this library is. Incoming votes decrypt
-    fine; your own vote may not show up on other devices.
-
 ---
 
 ## Location
@@ -497,8 +492,8 @@ with the contact's name, in arrival order: `{ name, contact, response: 'yes' | '
 answers from the account with `'yes'`, `'no'` or `'maybe'`, plus companions when the event allows
 them; it rejects with `ERR_EVENT_OPTION` on an unknown answer or companions that do not apply —on
 `'no'` or on an event without companions— and with `ERR_EVENT_SECRET` when the message does not
-carry the secret the answer is encrypted with. Like poll votes, WhatsApp may not propagate an answer
-sent from a linked device. Responses arrive encrypted and are appended to its timeline as baileys emitted
+carry the secret the answer is encrypted with. That the phone shows an answer sent from this
+library is not verified yet. Responses arrive encrypted and are appended to its timeline as baileys emitted
 them, together with the response decrypted with the event's secret on arrival, and emit
 `message:updated` on the `Event`; only a response that could not be decrypted then is retried on
 read.

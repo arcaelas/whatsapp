@@ -2,6 +2,12 @@
 
 All notable changes to `@arcaelas/whatsapp` will be documented in this file.
 
+## [9.0.3] - 2026-12-31
+
+### Fixed
+
+- **El voto propio aparece en el teléfono**: `poll.select()` envía el voto con el nodo `<meta polltype="vote">` que pone WhatsApp Web. Sin él WhatsApp aceptaba el voto y el teléfono nunca lo mostraba, con cualquier combinación de destino e identidad; con él se ve por número y por LID. Se retira la advertencia de la documentación que atribuía el fallo a votar desde un dispositivo vinculado.
+
 ## [9.0.2] - 2026-12-31
 
 ### Added
