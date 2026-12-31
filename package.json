@@ -70,7 +70,7 @@
     "prepublishOnly": "yarn build"
   },
   "types": "./build/esm/index.d.ts",
-  "version": "9.0.3",
+  "version": "9.0.4",
   "engines": {
     "node": ">=20"
   },

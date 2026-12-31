@@ -159,11 +159,11 @@ if (person) {
     await person.photo();          // foto de perfil, Buffer; vacío si no tiene o la oculta
     await person.content();        // biografía; se consulta a WhatsApp a lo sumo cada 24 h y se guarda en el engine
     await person.rename('Juan');   // nombre de agenda, igual que chat.name('Juan'); en wa.me(), el público
-    await person.rename(null);     // lo saca de la agenda, igual que si lo borra el teléfono; ficha, chat y mensajes se conservan
+    await person.rename(null);     // lo saca de la agenda, igual que si lo borra el teléfono; ficha, chat y mensajes se conservan; avisa contact:removed
     await person.chat();
     await person.catalog();        // sus Catalog, uno por colección
     await person.metadata('edad', 18);   // { edad: 18 }; metadata('edad') → 18
-    const stop = person.sub(({ name, presence }) => console.log(name, presence));   // created, updated, deleted, presence
+    const stop = person.sub(({ name, presence }) => console.log(name, presence));   // created, updated, removed, deleted, presence
 }
 ```
 
@@ -227,7 +227,7 @@ await group.leave();                   // sale y conserva el chat y sus mensajes
 
 En un grupo, `sub()` también pide la presencia del grupo —quién escribe o graba, en `contact`— y la vuelve a pedir en cada reconexión.
 
-**Invitaciones recibidas** — un mensaje con la invitación a un grupo emite `chat:invited` con el grupo, quien invita y `{ code, expires_at, message }`; `wa.Chat.join(message)` la acepta. WhatsApp no tiene forma de rechazarla —basta con no aceptarla— ni expone las invitaciones pendientes.
+**Invitaciones recibidas** — un mensaje con la invitación a un grupo llega como `wa.Message.Invite` y emite `chat:invited` con el grupo, quien invita y `{ code, expires_at, message }`; `wa.Chat.join(message)` la acepta. WhatsApp no tiene forma de rechazarla —basta con no aceptarla— ni expone las invitaciones pendientes.
 
 ```ts
 wa.on('chat:invited', async (group, inviter, { code, expires_at, message }) => {
@@ -248,14 +248,14 @@ const msg = await wa.Message.get(cid, mid);
 | --- | --- |
 | `id` `cid` `mid` | identificadores del mensaje, su chat y el mensaje citado |
 | `from` `me` | JID del autor —el de teléfono cuando la llave lo trae— y si soy yo |
-| `type` | `text` `image` `video` `audio` `sticker` `document` `location` `poll` `vcard` `event` `product` |
-| `mime` | `text/plain` en texto y producto, `application/json` en poll/location/vcard/event, el real en media |
+| `type` | `text` `image` `video` `audio` `sticker` `document` `location` `poll` `vcard` `event` `product` `invite` |
+| `mime` | `text/plain` en texto y producto, `application/json` en poll/location/vcard/event/invite, el real en media |
 | `status` | `'error'` `'pending'` `'sent'` `'delivered'` `'read'` `'played'` |
 | `edited` `once` `mentioned` | banderas del mensaje |
 | `revoked_at` | cuándo se eliminó para todos, en ISO, o `null` |
 | `reason` | motivo del rechazo cuando `status` es `'error'` (`restricted`, `invalid-session`, o el código del servidor), si no `null` |
 | `business` | nombre del negocio verificado que firma el mensaje, o `null` |
-| `created_at` `expires_at` | fechas en ISO UTC (`expires_at` solo en mensajes temporales) |
+| `created_at` `expires_at` | fechas en ISO UTC (`expires_at` solo en mensajes temporales; en un `Invite`, el vencimiento de la invitación) |
 
 **Métodos**
 
@@ -267,7 +267,7 @@ await msg.content();     // Buffer
 await msg.stream();      // Readable
 
 // cada valor: sin argumento lo lee, con argumento lo cambia
-msg.caption();                           // texto vigente o pie del media
+msg.caption();                           // texto vigente o pie del media o de la invitación
 await msg.caption('texto corregido');    // edita texto, imagen o video propios en sus primeros 15 min; si no, UNAUTHORIZED
 msg.forward();                           // true si llegó reenviado
 await msg.forward('584121234567');       // reenvía a un CID, Chat o Contact y devuelve el Message
@@ -287,7 +287,7 @@ await msg.text('respuesta');             // responde citando este mensaje
 await msg.image(buffer, { caption: '…' });
 ```
 
-`content()` depende del tipo: el texto en bytes, `{ lat, lng }` en JSON para una ubicación, `{ content, options }` en JSON para una encuesta, las vCards, el evento en JSON, la descripción del producto, o el binario del media: el guardado en el engine o, si falta, la descarga, pidiendo a WhatsApp el reenvío del media caducado. El media recibido no se descarga al llegar: la primera llamada a `content()` lo descarga y lo guarda.
+`content()` depende del tipo: el texto en bytes, `{ lat, lng, name, address }` en JSON para una ubicación, `{ content, options }` en JSON para una encuesta, las vCards, el evento en JSON, la descripción del producto, `{ group, name, code, expires_at, caption }` en JSON para una invitación, o el binario del media: el guardado en el engine o, si falta, la descarga, pidiendo a WhatsApp el reenvío del media caducado. El media recibido no se descarga al llegar: la primera llamada a `content()` lo descarga y lo guarda.
 
 `receipts()` lista los acuses de un mensaje propio por destinatario —el contacto en un 1:1, cada participante en un grupo—, del más reciente al más antiguo; los de los demás dispositivos propios no cuentan. En grupos y estados WhatsApp manda la reproducción como lectura, así que allí no hay `played`.
 
@@ -329,6 +329,7 @@ if (msg instanceof wa.Message.Poll)  console.log(msg.options, msg.multiple, awai
 | `VCard` | `contacts` (`{ name, phone, email }`, el teléfono en E.164 y el primer correo o `null`) |
 | `Event` | `name` `start` `end` `canceled` `place` (`{ lat, lng, name, address }`) `link` `going` `attendees()` `select('yes' \| 'no' \| 'maybe', guests?)` |
 | `Product` | `pid` `name` `price` `currency` `link` `sku` `hidden` `thumb()` `photo()` `catalog()`; `id` es el del mensaje y `content()` la descripción — solo recepción, y también es `instanceof wa.Product` |
+| `Invite` | `group` `name` `code` `expires_at` (el de la invitación, no el del mensaje temporal); `caption()` es su texto y `content()` el JSON `{ group, name, code, expires_at, caption }`; aceptada con `wa.Chat.join(msg)` queda sin código ni vencimiento |
 
 ### Feed
 
@@ -387,6 +388,7 @@ off();   // desuscribe
 | `disconnected` | `(wa, farewell)` — `{ code, reason, expired, detail }` |
 | `error` | `(error, wa)` |
 | `contact:created` `contact:updated` | `(contact, chat, wa)` |
+| `contact:removed` | `(contact, chat, wa)` — el contacto sale de la agenda, desde el teléfono o con `rename(null)`; justo antes de su `contact:updated` |
 | `contact:deleted` | `(contact, wa)` — la ficha del LID, al unirse a la del teléfono |
 | `history:synced` | `(wa)` — una vez por conexión, al terminar las pendientes y el historial; los mensajes en vivo retenidos salen justo después |
 | `contact:presence` | `(contact, action, wa)` — solo de los contactos vigilados con `sub()` |

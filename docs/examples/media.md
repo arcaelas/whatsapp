@@ -19,7 +19,8 @@ control how the bytes arrive (filesystem, HTTP, S3, FFmpeg pipe, etc.).
 
 !!! info "Sendable vs. receivable"
     You can send `text`, `image`, `video`, `audio`, `sticker`, `document`, `location`, `poll`,
-    `vcard` and `event`. Product cards (`product`) can only be received.
+    `vcard` and `event`. Product cards (`product`) can only be received, and group invitations
+    (`invite`) go out only through `chat.invite(...who)`.
 
 ---
 

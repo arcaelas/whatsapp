@@ -52,7 +52,7 @@ import { WhatsApp, FileSystemEngine, type Contact } from '@arcaelas/whatsapp';
 - `chat.members(offset, limit)` — participantes de un chat.
 - `msg.author()` — el remitente de un mensaje.
 - `await wa.me()` — la propia cuenta.
-- Payloads de los eventos `contact:created` / `contact:updated`.
+- Payloads de los eventos `contact:created` / `contact:updated` / `contact:removed`.
 
 ```typescript title="bootstrap.ts"
 import { WhatsApp, FileSystemEngine } from '@arcaelas/whatsapp';
@@ -151,7 +151,8 @@ Devuelve el nombre. El asunto de un grupo no es el nombre de un contacto: se cam
 `removeContact` de baileys— y deja el motor exactamente como cuando lo borra el teléfono: la ficha
 pierde su `name` de agenda, y el chat 1:1 también cuando lo mostraba, mientras ficha, chat y mensajes
 se conservan, así `name` cae al nombre público. Los dos sentidos emiten los mismos eventos, una vez:
-`contact:updated` y, si el chat cambió, `chat:updated` y `chat:changed` con `name`. En la cuenta misma
+si el chat cambió, `chat:updated` y `chat:changed` con `name`, luego `contact:removed` —que distingue
+la baja de cualquier otro cambio— y justo después `contact:updated`. En la cuenta misma
 rechaza con `UNAUTHORIZED`. La baja llega del teléfono como una acción de agenda sin nombre; si
 WhatsApp alguna vez mandara en ella el nombre anterior, baileys no daría forma de distinguirla de una
 edición.
@@ -234,11 +235,12 @@ await wa.Message.text(chat.id, '¡Listo!');
 ### `sub(handler)`
 
 ```typescript
-sub(handler: (event: { name: 'created' | 'updated' | 'deleted' | 'online' | 'offline' | 'typing' | 'recording'; payload: Contact }) => void): () => void
+sub(handler: (event: { name: 'created' | 'updated' | 'removed' | 'deleted' | 'online' | 'offline' | 'typing' | 'recording'; payload: Contact }) => void): () => void
 ```
 
-Se suscribe a todo lo que le pasa al contacto, ya filtrado a esta persona: `created`, `updated` y
-`deleted` siguen a los eventos `contact:*`, y `online`, `offline`, `typing` y `recording` siguen a su
+Se suscribe a todo lo que le pasa al contacto, ya filtrado a esta persona: `created`, `updated`,
+`removed` y `deleted` siguen a los eventos `contact:*` —`removed` llega cuando sale de la agenda,
+antes de su `updated`—, y `online`, `offline`, `typing` y `recording` siguen a su
 presencia. Cuando el contacto deja de escribir o de grabar, WhatsApp lo reporta como `online`. Con
 `offline` llega su última conexión, en [`seen`](#propiedades). La suscripción a la presencia se pide
 a WhatsApp de fondo; devuelve la función que desuscribe.

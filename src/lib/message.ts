@@ -248,19 +248,19 @@ export default function message(instance: Instance) {
         }
 
         /** Tipo del mensaje. / Message type. */
-        get type(): 'text' | 'image' | 'video' | 'audio' | 'sticker' | 'document' | 'location' | 'poll' | 'vcard' | 'event' | 'product' {
+        get type(): 'text' | 'image' | 'video' | 'audio' | 'sticker' | 'document' | 'location' | 'poll' | 'vcard' | 'event' | 'product' | 'invite' {
             const kind = getContentType((normalizeMessageContent(base(this.#timeline).message) ?? {})) ?? '';
             return ({
                 imageMessage: 'image', videoMessage: 'video', ptvMessage: 'video', audioMessage: 'audio', stickerMessage: 'sticker', documentMessage: 'document', documentWithCaptionMessage: 'document',
                 locationMessage: 'location', liveLocationMessage: 'location', pollCreationMessage: 'poll', pollCreationMessageV2: 'poll', pollCreationMessageV3: 'poll',
-                contactMessage: 'vcard', contactsArrayMessage: 'vcard', eventMessage: 'event', productMessage: 'product',
+                contactMessage: 'vcard', contactsArrayMessage: 'vcard', eventMessage: 'event', productMessage: 'product', groupInviteMessage: 'invite',
             } as const)[kind as 'imageMessage'] ?? 'text';
         }
 
-        /** MIME: text/plain en texto y productos, application/json en ubicación, encuesta, tarjeta y evento, el real en media. / MIME: text/plain for text and products, application/json for location, poll, card and event, the actual one for media. */
+        /** MIME: text/plain en texto y productos, application/json en ubicación, encuesta, tarjeta, evento e invitación, el real en media. / MIME: text/plain for text and products, application/json for location, poll, card, event and invitation, the actual one for media. */
         get mime(): string {
             return ['text', 'product'].includes(this.type) ? 'text/plain'
-                : ['location', 'poll', 'vcard', 'event'].includes(this.type) ? 'application/json'
+                : ['location', 'poll', 'vcard', 'event', 'invite'].includes(this.type) ? 'application/json'
                 : (pick(this.#timeline, (found) => (node(found) as Node | undefined)?.mimetype) ?? 'application/octet-stream');
         }
 
@@ -329,12 +329,12 @@ export default function message(instance: Instance) {
         }
 
         /**
-         * Sin argumento, el texto vigente: el de la última edición, o el pie del media. Con texto
-         * edita el mensaje: sólo uno propio de texto, imagen o video, dentro de los 15 minutos que
-         * WhatsApp permite editar.
-         * With no argument, the current text: the last edit's, or the media caption. With text it
-         * edits the message: only an own text, image or video, within the 15 minutes WhatsApp allows
-         * editing.
+         * Sin argumento, el texto vigente: el de la última edición, o el pie del media o de la
+         * invitación. Con texto edita el mensaje: sólo uno propio de texto, imagen o video, dentro de
+         * los 15 minutos que WhatsApp permite editar.
+         * With no argument, the current text: the last edit's, or the caption of the media or the
+         * invitation. With text it edits the message: only an own text, image or video, within the 15
+         * minutes WhatsApp allows editing.
          *
          * @param value - Texto nuevo / New text
          * @throws UNAUTHORIZED si es ajeno, su tipo no se edita o pasaron los 15 minutos / when not own, its type cannot be edited or the 15 minutes went by
@@ -1040,9 +1040,54 @@ export default function message(instance: Instance) {
         }
     }
 
-    const kinds = { text: Text, image: Image, video: Video, audio: Audio, sticker: Sticker, document: Document, location: Location, poll: Poll, vcard: VCard, event: Event, product: Product } as const;
+    /**
+     * Invitación a un grupo, recibida o propia. Se lee de la última versión del timeline: aceptarla
+     * con `wa.Chat.join(msg)` la deja vencida, sin código ni vencimiento, como en WhatsApp.
+     * Group invitation, received or own. It is read from the latest version of the timeline:
+     * accepting it with `wa.Chat.join(msg)` leaves it expired, without code nor expiration, as in
+     * WhatsApp.
+     */
+    class Invite extends Message {
+        /** Bloque vigente de la invitación. / Current invitation block. */
+        get #invite() {
+            return pick(timeline_of(this), (found) => found.groupInviteMessage);
+        }
 
-    return Object.assign(Message, { Text, Image, Video, Audio, Sticker, Document, Location, Poll, VCard, Event, Product });
+        /** JID del grupo. / Group JID. */
+        get group(): string {
+            return this.#invite?.groupJid ?? '';
+        }
+
+        /** Nombre del grupo; '' si no viajó. / Group name; '' when it did not travel. */
+        get name(): string {
+            return this.#invite?.groupName ?? '';
+        }
+
+        /** Código de la invitación; '' si no lo trae o ya se aceptó. / Invitation code; '' when missing or already accepted. */
+        get code(): string {
+            return this.#invite?.inviteCode ?? '';
+        }
+
+        /**
+         * Vencimiento de la invitación en ISO, o null si no vence o ya se aceptó; reemplaza al del
+         * mensaje temporal.
+         * Invitation expiration as ISO, or null when it does not expire or was already accepted; it
+         * replaces the disappearing-message one.
+         */
+        get expires_at(): string | null {
+            const at = toNumber(this.#invite?.inviteExpiration);
+            return at ? new Date(at * 1_000).toISOString() : null;
+        }
+
+        /** `{ group, name, code, expires_at, caption }` en JSON. / `{ group, name, code, expires_at, caption }` as JSON. */
+        async content(): Promise<Buffer> {
+            return Buffer.from(JSON.stringify({ group: this.group, name: this.name, code: this.code, expires_at: this.expires_at, caption: this.caption() }), 'utf-8');
+        }
+    }
+
+    const kinds = { text: Text, image: Image, video: Video, audio: Audio, sticker: Sticker, document: Document, location: Location, poll: Poll, vcard: VCard, event: Event, product: Product, invite: Invite } as const;
+
+    return Object.assign(Message, { Text, Image, Video, Audio, Sticker, Document, Location, Poll, VCard, Event, Product, Invite });
 }
 
 type Kinds = ReturnType<typeof message>;
@@ -1103,4 +1148,9 @@ export interface Event extends InstanceType<Kinds['Event']> {
 /** Tarjeta de producto. / Product card. */
 export interface Product extends InstanceType<Kinds['Product']> {
     readonly type: 'product';
+}
+
+/** Invitación a un grupo. / Group invitation. */
+export interface Invite extends InstanceType<Kinds['Invite']> {
+    readonly type: 'invite';
 }

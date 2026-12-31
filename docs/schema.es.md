@@ -327,11 +327,12 @@ Los demás tipos no guardan nada aquí: `content()` deriva su contenido del time
 | `type`                                               | Se guarda aquí               | `Message.content()` devuelve                                            |
 | ---------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------- |
 | `text`                                               | Nada                         | Texto UTF-8 de la última edición.                                       |
-| `location`                                           | Nada                         | JSON UTF-8 `{ "lat": number, "lng": number }`.                          |
+| `location`                                           | Nada                         | JSON UTF-8 `{ "lat": number, "lng": number, "name": string \| null, "address": string \| null }`. |
 | `poll`                                               | Nada                         | JSON UTF-8 `{ "content": string, "options": [{ "content": string }] }`. |
 | `vcard`                                              | Nada                         | Las vCards crudas, unidas por saltos de línea.                          |
 | `event`                                              | Nada                         | JSON UTF-8 del `eventMessage` de baileys.                               |
 | `product`                                            | Nada                         | Descripción del producto en UTF-8.                                      |
+| `invite`                                             | Nada                         | JSON UTF-8 `{ "group": string, "name": string, "code": string, "expires_at": string \| null, "caption": string }`. |
 | `image` / `video` / `audio` / `sticker` / `document` | Los bytes descifrados        | Los bytes guardados, o una descarga nueva.                              |
 
 !!! info "El binario se escribe una sola vez"

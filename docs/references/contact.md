@@ -51,7 +51,7 @@ import { WhatsApp, FileSystemEngine, type Contact } from '@arcaelas/whatsapp';
 - `chat.members(offset, limit)` — chat participants.
 - `msg.author()` — the sender of a message.
 - `await wa.me()` — the account itself.
-- `contact:created` / `contact:updated` event payloads.
+- `contact:created` / `contact:updated` / `contact:removed` event payloads.
 
 ```typescript title="bootstrap.ts"
 import { WhatsApp, FileSystemEngine } from '@arcaelas/whatsapp';
@@ -149,8 +149,9 @@ needs permission.
 `rename(null)` removes the contact from the account's address book —the inverse of saving it, with
 baileys' `removeContact`— and leaves the engine exactly as when the phone deletes it: the card loses
 its address-book `name` and so does the 1:1 chat when it showed it, while card, chat and messages are
-kept, so `name` falls back to the public name. Both directions emit the same events, once:
-`contact:updated` and, when the chat changed, `chat:updated` and `chat:changed` with `name`. On the
+kept, so `name` falls back to the public name. Both directions emit the same events, once: when the
+chat changed, `chat:updated` and `chat:changed` with `name`, then `contact:removed` —which tells the
+removal apart from any other change— and right after it `contact:updated`. On the
 account itself it rejects with `UNAUTHORIZED`. A removal arrives from the phone as an address-book
 action without a name; if WhatsApp ever sent the old name in it, baileys would give no way to tell it
 apart from an edit.
@@ -233,11 +234,12 @@ await wa.Message.text(chat.id, 'Ready to go!');
 ### `sub(handler)`
 
 ```typescript
-sub(handler: (event: { name: 'created' | 'updated' | 'deleted' | 'online' | 'offline' | 'typing' | 'recording'; payload: Contact }) => void): () => void
+sub(handler: (event: { name: 'created' | 'updated' | 'removed' | 'deleted' | 'online' | 'offline' | 'typing' | 'recording'; payload: Contact }) => void): () => void
 ```
 
 Subscribes to everything that happens to the contact, already filtered down to this person:
-`created`, `updated` and `deleted` follow the `contact:*` events, and `online`, `offline`, `typing`
+`created`, `updated`, `removed` and `deleted` follow the `contact:*` events —`removed` arrives when
+it leaves the address book, before its `updated`—, and `online`, `offline`, `typing`
 and `recording` follow its presence. When the contact stops typing or recording, WhatsApp reports
 it as `online`. With `offline` comes its last seen, in [`seen`](#properties). The presence
 subscription is requested from WhatsApp in the background; it returns the function that

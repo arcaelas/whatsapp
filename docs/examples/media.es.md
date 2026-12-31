@@ -19,7 +19,8 @@ tú controlas cómo llegan los bytes (filesystem, HTTP, S3, pipe FFmpeg, etc.).
 
 !!! info "Enviables vs. recibibles"
     Puedes enviar `text`, `image`, `video`, `audio`, `sticker`, `document`, `location`, `poll`,
-    `vcard` y `event`. Las tarjetas de producto (`product`) solo se reciben.
+    `vcard` y `event`. Las tarjetas de producto (`product`) solo se reciben, y las invitaciones a
+    grupos (`invite`) solo salen con `chat.invite(...who)`.
 
 ---
 

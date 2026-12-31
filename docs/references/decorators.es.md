@@ -168,7 +168,7 @@ log_message(msg: Message, chat: Chat, wa: WhatsApp) {
 
 Los nombres de eventos válidos están documentados en [References / Events](events.es.md):
 `connected`, `disconnected`, `error`, `history:synced`, `contact:created`, `contact:updated`,
-`contact:deleted`, `contact:presence`, `chat:presence`, `chat:changed`, `chat:invited`,
+`contact:removed`, `contact:deleted`, `contact:presence`, `chat:presence`, `chat:changed`, `chat:invited`,
 `chat:created`, `chat:deleted`, `chat:pinned`, `chat:unpinned`, `chat:archived`, `chat:unarchived`,
 `chat:muted`, `chat:unmuted`, `chat:updated`, `chat:joined`, `chat:left`, `chat:promoted`,
 `chat:demoted`, `message:created`, `message:updated`, `message:deleted`, `message:reacted`,

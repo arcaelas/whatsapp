@@ -290,10 +290,10 @@ The bound class carries every read, send and by-id action with the session alrea
 
 | Group  | Members                                                                                          |
 | ------ | ------------------------------------------------------------------------------------------------ |
-| Read   | `get(cid, mid)`, `list(cid, offset?, limit?)`, `reactions(cid, mid)`                             |
-| Send   | `text`, `image`, `video`, `audio`, `sticker`, `location`, `poll`, `document`, `vcard`, `event`   |
-| Act    | `react(cid, mid, emoji)`, `star(cid, mid, value)`, `seen(cid, mid)`, `edit(cid, mid, caption)`, `forward(cid, mid, target)`, `delete(cid, mid, all?)`, `pin(cid, mid, value, days?)` |
-| Classes | `Text`, `Image`, `Video`, `Audio`, `Sticker`, `Document`, `Location`, `Poll`, `VCard`, `Event`, `Product` |
+| Read   | `get(cid, mid)`, `list(cid, offset?, limit?)`                                                    |
+| Send   | `text`, `image` (also stickers, with `sticker: true`), `video`, `audio`, `document`, `location`, `poll`, `vcard`, `event` |
+| Act    | `delete(cid, mid, all?)`; the rest is done on the instance, as in `(await wa.Message.get(cid, mid))?.reactions('👍')` |
+| Classes | `Text`, `Image`, `Video`, `Audio`, `Sticker`, `Document`, `Location`, `Poll`, `VCard`, `Event`, `Product`, `Invite` |
 
 Those classes exist only there: the package exports `Text`, `Poll` and the rest as types, so
 `instanceof` goes through the bound class, as in `msg instanceof wa.Message.Poll`.

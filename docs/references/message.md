@@ -2,7 +2,7 @@
 
 `Message` is the root class for every incoming or outgoing WhatsApp message. It owns the whole
 instance API — getters, author/chat resolution, content, reactions, replies, forwarding, editing,
-deletion —, inherits the sends of `Sender`, and eleven specialized subclasses add the payload-specific parts:
+deletion —, inherits the sends of `Sender`, and twelve specialized subclasses add the payload-specific parts:
 
 | Subclass   | Adds                                                                    |
 | ---------- | ----------------------------------------------------------------------- |
@@ -17,6 +17,7 @@ deletion —, inherits the sends of `Sender`, and eleven specialized subclasses 
 | `VCard`    | `contacts` — `{ name, phone, email }`, with the phone in E.164 (digits only when the card has no country code) and the first EMAIL, or `null`. |
 | `Event`    | `name`, `start`, `end`, `canceled`, `link`, `place`, `going`, `attendees()`, `select()` |
 | `Product`  | `pid`, `name`, `price`, `currency`, `link`, `thumb()`, `photo()`, `sku`, `hidden`, `catalog()` |
+| `Invite`   | `group`, `name`, `code`, `expires_at` — the group invitation; `expires_at` is the invitation's, not the disappearing-message one. |
 
 `width` and `height` are `0` when the media does not carry them, as happens with an image sent from
 this session when baileys has no image library (`sharp` or `jimp`). A round video note arrives as a
@@ -43,7 +44,7 @@ import {
     message,
     type Message,
     type Text, type Image, type Video, type Audio, type Sticker, type Document,
-    type Location, type Poll, type VCard, type Event, type Product,
+    type Location, type Poll, type VCard, type Event, type Product, type Invite,
 } from '@arcaelas/whatsapp';
 ```
 
@@ -101,6 +102,9 @@ wa.on('message:created', async (msg, chat) => {
     if (msg instanceof wa.Message.Product) {
         console.log('product:', msg.name, msg.price, msg.currency, 'pid', msg.pid);
     }
+    if (msg instanceof wa.Message.Invite) {
+        console.log('invite:', msg.name, msg.group, msg.code, msg.expires_at);
+    }
 });
 ```
 
@@ -119,6 +123,7 @@ switch (msg.type) {
     case 'vcard':    break;
     case 'event':    break;
     case 'product':  break;
+    case 'invite':   break;
 }
 ```
 
@@ -133,14 +138,14 @@ switch (msg.type) {
 | `mid`        | `string \| null`                                                  | Identifier of the quoted message, or `null`.                                                     |
 | `from`       | `string`                                                          | Author JID: the phone JID when the key carries it, otherwise the LID.                            |
 | `me`         | `boolean`                                                         | `true` when the authenticated account is the author.                                             |
-| `type`       | `'text' \| 'image' \| 'video' \| 'audio' \| 'sticker' \| 'document' \| 'location' \| 'poll' \| 'vcard' \| 'event' \| 'product'` | Message type. |
-| `mime`       | `string`                                                          | `text/plain` for text and product cards, `application/json` for poll/location/vcard/event, the real MIME for media. |
+| `type`       | `'text' \| 'image' \| 'video' \| 'audio' \| 'sticker' \| 'document' \| 'location' \| 'poll' \| 'vcard' \| 'event' \| 'product' \| 'invite'` | Message type. |
+| `mime`       | `string`                                                          | `text/plain` for text and product cards, `application/json` for poll/location/vcard/event/invite, the real MIME for media. |
 | `status`     | `'error' \| 'pending' \| 'sent' \| 'delivered' \| 'read' \| 'played'` | Delivery state; a later `error` overrides any progress.                                     |
 | `reason`     | `string \| null`                                                  | Rejection reason when `status` is `error`: `restricted` (WhatsApp limited the account and blocks new chats), `invalid-session`, or the raw code. |
 | `mentioned`  | `boolean`                                                         | `true` when the account is mentioned in the body (compares JID and LID).                         |
 | `edited`     | `boolean`                                                         | `true` when the timeline holds a later edit.                                                     |
 | `once`       | `boolean`                                                         | `true` when the message is view-once or play-once; `content()` still returns its binary.        |
-| `expires_at` | `string \| null`                                                  | Expiration of a disappearing message as ISO, or `null`.                                          |
+| `expires_at` | `string \| null`                                                  | Expiration of a disappearing message as ISO, or `null`; on an `Invite`, the invitation's expiration. |
 | `revoked_at` | `string \| null`                                                  | When it was deleted for everyone, as ISO, or `null`. The message stays so the interface can show *this message was deleted*. |
 | `business`   | `string \| null`                                                  | Verified business name signing the message, or `null`.                                           |
 | `created_at` | `string`                                                          | Creation date as ISO.                                                                            |
@@ -164,7 +169,7 @@ caption(value: string): Promise<string>
 ```
 
 The text or media caption as of the last edit (the question in a poll, the description in an event,
-the comment of a location —empty when it has none—, the body or description in a product card). With text it edits a message **you** authored of type
+the comment of a location —empty when it has none—, the body or description in a product card, the text written with a group invitation). With text it edits a message **you** authored of type
 `text`, `image` or `video` within the 15 minutes WhatsApp allows editing; anything else, or a later
 edit, rejects with `UNAUTHORIZED`.
 
@@ -246,6 +251,7 @@ it is one. The other types derive it from the timeline:
 | `vcard`                                       | The raw vCards.                            |
 | `event`                                       | JSON of the event message.                 |
 | `product`                                     | The product description.                   |
+| `invite`                                      | JSON `{ group, name, code, expires_at, caption }`. |
 
 ### `author()` / `chat()` / `message()` / `mentions()`
 
@@ -512,6 +518,30 @@ if (msg instanceof wa.Message.Event) await msg.select('yes', 1);   // going, wit
 !!! tip "Event payloads"
     Listeners for `message:*` receive `(msg, chat, wa)` and `msg` is already an instance of the right
     subclass, so `instanceof` works with no manual discrimination.
+
+---
+
+## Group invitations
+
+A `wa.Message.Invite` is an invitation to a group: the one that arrives by message and the one the
+account sends with [`chat.invite(...who)`](chat.md#invite-invitewho-revoke) to whoever's privacy
+forbids being added. `group` is the group JID, `name` the group name —`''` when it did not travel—,
+`code` the invitation code and `expires_at` its expiration as ISO, or `null` when it does not expire:
+on an invitation `expires_at` is the invitation's, not the disappearing-message one. `caption()` is
+the text written with it, `''` when there is none, and `content()` the JSON `{ group, name, code,
+expires_at, caption }`. The getters read the latest version of the timeline: accepting it with
+[`wa.Chat.join(msg)`](chat.md) leaves it expired, with `code` `''` and `expires_at` `null`, as in
+WhatsApp. A received invitation, outside the history, also emits `chat:invited` right after
+`message:created`; an own one does not. Editing it rejects with `UNAUTHORIZED`.
+
+```typescript title="invite.ts"
+wa.on('message:created', async (msg) => {
+    if (msg instanceof wa.Message.Invite && !msg.me) {
+        console.log(msg.name, msg.group, msg.code, msg.expires_at, msg.caption());
+        await wa.Chat.join(msg);   // accepts it: code '' and expires_at null from now on
+    }
+});
+```
 
 ---
 

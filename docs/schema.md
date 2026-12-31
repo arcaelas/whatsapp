@@ -325,11 +325,12 @@ The other types store nothing here: `content()` derives their payload from the t
 | `type`                                               | Stored here                  | `Message.content()` returns                                             |
 | ---------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------- |
 | `text`                                               | Nothing                      | UTF-8 text of the latest edit.                                          |
-| `location`                                           | Nothing                      | UTF-8 JSON `{ "lat": number, "lng": number }`.                          |
+| `location`                                           | Nothing                      | UTF-8 JSON `{ "lat": number, "lng": number, "name": string \| null, "address": string \| null }`. |
 | `poll`                                               | Nothing                      | UTF-8 JSON `{ "content": string, "options": [{ "content": string }] }`. |
 | `vcard`                                              | Nothing                      | The raw vCards, newline-joined.                                         |
 | `event`                                              | Nothing                      | UTF-8 JSON of the baileys `eventMessage`.                               |
 | `product`                                            | Nothing                      | UTF-8 product description.                                              |
+| `invite`                                             | Nothing                      | UTF-8 JSON `{ "group": string, "name": string, "code": string, "expires_at": string \| null, "caption": string }`. |
 | `image` / `video` / `audio` / `sticker` / `document` | The decrypted bytes          | The stored bytes, or a new download.                                    |
 
 !!! info "The binary is written once"
