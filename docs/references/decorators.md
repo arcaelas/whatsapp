@@ -168,17 +168,20 @@ log_message(msg: Message, chat: Chat, wa: WhatsApp) {
 ```
 
 Valid event names are documented in [References / Events](events.md): `connected`, `disconnected`,
+`error`, `history:synced`, `contact:created`, `contact:updated`, `contact:deleted`,
+`contact:presence`, `chat:presence`, `chat:changed`, `chat:invited`, `chat:created`,
+`chat:deleted`, `chat:pinned`, `chat:unpinned`, `chat:archived`, `chat:unarchived`, `chat:muted`,
+`chat:unmuted`, `chat:updated`, `chat:joined`, `chat:left`, `chat:promoted`, `chat:demoted`,
 `message:created`, `message:updated`, `message:deleted`, `message:reacted`, `message:starred`,
-`message:unstarred`, `message:forwarded`, `message:seen`, `contact:created`, `contact:updated`,
-`chat:created`, `chat:deleted`, `chat:pinned`, `chat:unpinned`, `chat:archived`, `chat:unarchived`,
-`chat:muted`, `chat:unmuted`, `chat:updated`, `chat:joined`, `chat:left`, `chat:promoted`,
-`chat:demoted`, `contact:presence`, `error`, `feed:created`, `feed:updated`, `feed:deleted`,
-`catalog:updated`.
+`message:unstarred`, `message:forwarded`, `message:seen`, `message:receipt`, `message:edited`,
+`message:pinned`, `message:unpinned`, `message:voted`, `message:responded`, `feed:created`,
+`feed:updated`, `feed:reacted`, `feed:deleted`, `feed:viewed`, `catalog:updated`.
 
 !!! tip "Listener payload"
     Handler arguments mirror the emitter payload. For message events the signature is
     `(msg, chat, wa)`; for contact events `(contact, chat, wa)`; for chat, feed and catalog events
-    `(entity, wa)`.
+    `(entity, wa)`. The events that carry more context, such as `message:reacted` or `feed:reacted`,
+    list their signature in [Events](events.md).
 
 ---
 

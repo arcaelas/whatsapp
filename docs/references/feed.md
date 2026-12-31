@@ -5,7 +5,7 @@ is a class of its own, separate from [`Message`](message.md), and extends `Sende
 status sends to the author's 1:1 chat quoting it, as WhatsApp does.
 
 Statuses live for 24 hours (`FEED_TTL_MS`), never emit `message:*` events, and travel through their
-own channel: `feed:created`, `feed:updated` and `feed:deleted`.
+own channel: `feed:created`, `feed:updated`, `feed:reacted`, `feed:deleted` and `feed:viewed`.
 
 ---
 
@@ -20,7 +20,7 @@ default export of `src/lib/feed.ts`—. Instances come from:
 
 - `wa.Feed.create({ … })` — the status you publish.
 - `wa.Feed.get(id)` and `wa.Feed.list(offset, limit)` — the stored ones.
-- The `feed:created`, `feed:updated` and `feed:deleted` events.
+- The `feed:created`, `feed:updated`, `feed:reacted`, `feed:deleted` and `feed:viewed` events.
 - `new wa.Feed(timeline)`, with a timeline stored at `/status/<id>`.
 
 ---
@@ -118,7 +118,8 @@ reactions(emoji: string): Promise<boolean>
 With no argument, the current reactions to the status grouped by emoji —each author's last one—.
 With an emoji it reacts to someone else's status, and `''` removes the reaction; it travels to the
 author and to the other own devices, as in WhatsApp, and the echo lands in the timeline with
-`feed:updated`. On an own status it rejects with `UNAUTHORIZED`.
+`feed:updated` and `feed:reacted`, whose `contact` is the own account. On an own status it rejects
+with `UNAUTHORIZED`.
 
 ```typescript title="react.ts"
 wa.on('feed:created', async (post) => {
@@ -151,11 +152,12 @@ wa.on('feed:created', async (post) => {
 ### `sub(handler)` / `metadata()`
 
 ```typescript
-sub(handler: (event: { name: 'updated' | 'deleted' | 'seen'; payload: Feed }) => void): () => void
+sub(handler: (event: { name: 'updated' | 'deleted' | 'reacted' | 'seen'; payload: Feed; emoji?: string; contact?: Contact }) => void): () => void
 ```
 
-`sub()` reports what happens to the status: it changes, is revoked, or gets viewed. `metadata()`
-keeps integration values under `/status/<id>/metadata`, the same way as
+`sub()` reports what happens to the status: it changes, is revoked, gets a reaction —in `emoji` and
+`contact`, with `''` when it is removed— or gets viewed; a reaction also reports `updated`.
+`metadata()` keeps integration values under `/status/<id>/metadata`, the same way as
 [`contact.metadata()`](contact.md#metadata).
 
 ---
@@ -176,6 +178,7 @@ keeps integration values under `/status/<id>/metadata`, the same way as
 | -------------- | -------------- | ----------------------------------------------------------------------- |
 | `feed:created` | `[feed, wa]`   | A status arrives from a contact, or you publish one with `Feed.create()`. |
 | `feed:updated` | `[feed, wa]`   | The status is viewed, by `seen(true)` or by a read receipt, or receives a reaction. |
+| `feed:reacted` | `[feed, emoji, contact, wa]` | The status receives a reaction, next to `feed:updated`; `emoji` is `''` when it is removed and `contact` is who reacted. |
 | `feed:deleted` | `[feed, wa]`   | The status is revoked, or `delete()` removes it.                       |
 | `feed:viewed`  | `[feed, contact, wa]` | Someone views an own status for the first time; `contact` is who. |
 

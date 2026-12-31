@@ -163,6 +163,7 @@ wa.on('message:reacted', (msg, chat, emoji, who) => {
 | -------------- | -------------- | ----------------------------------------------------------------- |
 | `feed:created` | `[feed, wa]`   | Llega un estado, o publicas uno con `Feed.create()`.                 |
 | `feed:updated` | `[feed, wa]`   | El estado se marca como visto, por `seen(true)` o por un read receipt, o alguien reacciona a él. |
+| `feed:reacted` | `[feed, emoji, contact, wa]` | Alguien reacciona al estado (junto a `feed:updated`). `emoji` es `''` cuando la reacción se retira; `contact` es quien reaccionó, así el eco de una propia se distingue de una real. |
 | `feed:deleted` | `[feed, wa]`   | El autor revoca el estado.                                       |
 | `feed:viewed`  | `[feed, contact, wa]` | Alguien ve un estado propio por primera vez; `contact` dice quién.  |
 
@@ -172,6 +173,10 @@ Los estados nunca emiten `message:*`, y su payload **no lleva chat**. Ver [Feed]
 wa.on('feed:created', async (post) => {
     console.log((await post.author()).name, post.caption);
     await post.seen(true);
+});
+
+wa.on('feed:reacted', (post, emoji, who) => {
+    console.log(`${who.name} reacted ${emoji || '∅'} on status ${post.id}`);
 });
 ```
 
@@ -219,7 +224,7 @@ const events = [
     'message:starred', 'message:unstarred',
     'message:forwarded', 'message:seen', 'message:receipt',
     'message:edited', 'message:pinned', 'message:unpinned', 'message:voted', 'message:responded',
-    'feed:created', 'feed:updated', 'feed:deleted', 'feed:viewed',
+    'feed:created', 'feed:updated', 'feed:reacted', 'feed:deleted', 'feed:viewed',
     'catalog:updated',
 ] as const;
 
@@ -264,6 +269,8 @@ setTimeout(cancel, 60_000);
     - `chat:*`            → `[chat, wa]`
     - `chat:joined` / `chat:left` / `chat:promoted` / `chat:demoted` → `[chat, contacts, wa]`
     - `feed:*`            → `[feed, wa]`
+    - `feed:reacted`      → `[feed, emoji, contact, wa]`
+    - `feed:viewed`       → `[feed, contact, wa]`
     - `catalog:updated`   → `[catalog, wa]`
     - `connected`         → `[wa]`
     - `disconnected`      → `[wa, farewell]`

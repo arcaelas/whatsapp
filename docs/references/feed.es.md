@@ -5,7 +5,7 @@ una clase propia, separada de [`Message`](message.es.md), y extiende `Sender`: r
 envía al chat 1:1 del autor citándolo, como hace WhatsApp.
 
 Los estados viven 24 horas (`FEED_TTL_MS`), nunca emiten eventos `message:*` y viajan por su propio
-canal: `feed:created`, `feed:updated` y `feed:deleted`.
+canal: `feed:created`, `feed:updated`, `feed:reacted`, `feed:deleted` y `feed:viewed`.
 
 ---
 
@@ -20,7 +20,7 @@ export por defecto de `src/lib/feed.ts`—. Las instancias salen de:
 
 - `wa.Feed.create({ … })` — el estado que publicas.
 - `wa.Feed.get(id)` y `wa.Feed.list(offset, limit)` — los guardados.
-- Los eventos `feed:created`, `feed:updated` y `feed:deleted`.
+- Los eventos `feed:created`, `feed:updated`, `feed:reacted`, `feed:deleted` y `feed:viewed`.
 - `new wa.Feed(timeline)`, con un timeline guardado en `/status/<id>`.
 
 ---
@@ -114,8 +114,8 @@ reactions(emoji: string): Promise<boolean>
 
 Sin argumento, las reacciones vigentes al estado agrupadas por emoji —la última de cada autor—. Con
 un emoji reacciona a un estado ajeno, y `''` retira la reacción; viaja al autor y a los demás
-dispositivos propios, como en WhatsApp, y el eco queda en el timeline con `feed:updated`. En un
-estado propio rechaza con `UNAUTHORIZED`.
+dispositivos propios, como en WhatsApp, y el eco queda en el timeline con `feed:updated` y
+`feed:reacted`, cuyo `contact` es la cuenta propia. En un estado propio rechaza con `UNAUTHORIZED`.
 
 ```typescript title="react.ts"
 wa.on('feed:created', async (post) => {
@@ -149,11 +149,12 @@ wa.on('feed:created', async (post) => {
 ### `sub(handler)` / `metadata()`
 
 ```typescript
-sub(handler: (event: { name: 'updated' | 'deleted' | 'seen'; payload: Feed }) => void): () => void
+sub(handler: (event: { name: 'updated' | 'deleted' | 'reacted' | 'seen'; payload: Feed; emoji?: string; contact?: Contact }) => void): () => void
 ```
 
-`sub()` avisa lo que le pasa al estado: cambia, se retira o lo ven. `metadata()` guarda valores de
-la integración bajo `/status/<id>/metadata`, igual que [`contact.metadata()`](contact.es.md#metadata).
+`sub()` avisa lo que le pasa al estado: cambia, se retira, recibe una reacción —en `emoji` y
+`contact`, con `''` cuando se retira— o lo ven; una reacción avisa además `updated`. `metadata()`
+guarda valores de la integración bajo `/status/<id>/metadata`, igual que [`contact.metadata()`](contact.es.md#metadata).
 
 ---
 
@@ -173,6 +174,7 @@ la integración bajo `/status/<id>/metadata`, igual que [`contact.metadata()`](c
 | -------------- | -------------- | ----------------------------------------------------------------------- |
 | `feed:created` | `[feed, wa]`   | Llega un estado de un contacto, o publicas uno con `Feed.create()`.     |
 | `feed:updated` | `[feed, wa]`   | El estado se ve, por `seen(true)` o por un recibo de lectura, o recibe una reacción. |
+| `feed:reacted` | `[feed, emoji, contact, wa]` | El estado recibe una reacción, junto a `feed:updated`; `emoji` es `''` cuando se retira y `contact` es quien reaccionó. |
 | `feed:deleted` | `[feed, wa]`   | El estado se retira, o `delete()` lo saca.                              |
 | `feed:viewed`  | `[feed, contact, wa]` | Alguien ve un estado propio por primera vez; `contact` dice quién. |
 

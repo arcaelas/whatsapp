@@ -180,6 +180,7 @@ interface EventMap {
     'message:responded': [Message, Chat, Contact, 'yes' | 'no' | 'maybe', number, WhatsApp];
     'feed:created': [Feed, WhatsApp];
     'feed:updated': [Feed, WhatsApp];
+    'feed:reacted': [Feed, string, Contact, WhatsApp];
     'feed:deleted': [Feed, WhatsApp];
     'feed:viewed': [Feed, Contact, WhatsApp];
     'catalog:updated': [Catalog, WhatsApp];
@@ -729,9 +730,13 @@ export default class WhatsApp {
                 });
 
                 /**
-                 * Estado de `status@broadcast`: una reacción se suma tal cual al timeline del estado, el
-                 * retiro lo borra y el resto abre su timeline; el media se descarga al pedir `content()`.
-                 * `status@broadcast` status: a reaction is appended as is to the status timeline, a revoke
+                 * Estado de `status@broadcast`: una reacción se suma tal cual al timeline del estado y,
+                 * junto a `feed:updated`, avisa `feed:reacted` con el emoji —'' si se retiró— y su autor;
+                 * la misma reacción repetida no se suma ni se avisa. El retiro lo borra y el resto abre su
+                 * timeline; el media se descarga al pedir `content()`.
+                 * `status@broadcast` status: a reaction is appended as is to the status timeline and, next
+                 * to `feed:updated`, announces `feed:reacted` with the emoji —'' when it was removed— and
+                 * its author; the same reaction repeated is neither appended nor announced. A revoke
                  * deletes it and anything else opens its timeline; the media is downloaded on `content()`.
                  *
                  * @param msg - Mensaje del estado, o reacción a uno / Status message, or a reaction to one
@@ -747,7 +752,12 @@ export default class WhatsApp {
                         const post = deserialize<Raw[]>(await engine.get(`/status/${reacted}`));
                         const known = post?.some((raw) => 'messageTimestamp' in raw && raw.key.id === msg.key.id);
                         const timeline = post?.length && known === false ? await append(engine, `/status/${reacted}`, [msg], toNumber((post[0] as WAMessage).messageTimestamp) * 1_000 || undefined) : null;
-                        if (timeline) this.emit('feed:updated', new this.Feed(timeline), this);
+                        const reactor = timeline ? await card(actor(msg.key)) : null;
+                        if (timeline && reactor) {
+                            const updated = new this.Feed(timeline);
+                            this.emit('feed:updated', updated, this);
+                            this.emit('feed:reacted', updated, content.reactionMessage?.text ?? '', reactor, this);
+                        }
                     } else if (revoked) {
                         const gone = deserialize<Raw[]>(await engine.get(`/status/${revoked}`));
                         await engine.unset(`/status/${revoked}`);
