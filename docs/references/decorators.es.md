@@ -167,17 +167,20 @@ log_message(msg: Message, chat: Chat, wa: WhatsApp) {
 ```
 
 Los nombres de eventos válidos están documentados en [References / Events](events.es.md):
-`connected`, `disconnected`, `message:created`, `message:updated`, `message:deleted`,
-`message:reacted`, `message:starred`, `message:unstarred`, `message:forwarded`, `message:seen`,
-`contact:created`, `contact:updated`, `chat:created`, `chat:deleted`, `chat:pinned`,
-`chat:unpinned`, `chat:archived`, `chat:unarchived`, `chat:muted`, `chat:unmuted`, `chat:updated`,
-`chat:joined`, `chat:left`, `chat:promoted`, `chat:demoted`, `contact:presence`, `error`,
-`feed:created`, `feed:updated`, `feed:deleted`, `catalog:updated`.
+`connected`, `disconnected`, `error`, `history:synced`, `contact:created`, `contact:updated`,
+`contact:deleted`, `contact:presence`, `chat:presence`, `chat:changed`, `chat:invited`,
+`chat:created`, `chat:deleted`, `chat:pinned`, `chat:unpinned`, `chat:archived`, `chat:unarchived`,
+`chat:muted`, `chat:unmuted`, `chat:updated`, `chat:joined`, `chat:left`, `chat:promoted`,
+`chat:demoted`, `message:created`, `message:updated`, `message:deleted`, `message:reacted`,
+`message:starred`, `message:unstarred`, `message:forwarded`, `message:seen`, `message:receipt`,
+`message:edited`, `message:pinned`, `message:unpinned`, `message:voted`, `message:responded`,
+`feed:created`, `feed:updated`, `feed:reacted`, `feed:deleted`, `feed:viewed`, `catalog:updated`.
 
 !!! tip "Payload del listener"
     Los argumentos del handler reflejan el payload del emisor. En eventos de mensaje la firma es
     `(msg, chat, wa)`; en eventos de contacto `(contact, chat, wa)`; en eventos de chat, de estado y
-    de catálogo `(entidad, wa)`.
+    de catálogo `(entidad, wa)`. Los eventos que traen más contexto, como `message:reacted` o
+    `feed:reacted`, tienen su firma en [Events](events.es.md).
 
 ---
 

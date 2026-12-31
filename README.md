@@ -346,6 +346,7 @@ wa.on('feed:created', async (post) => {
 });
 
 wa.on('feed:viewed', (post, viewer) => console.log(viewer.name, 'vio', post.id));   // estados propios
+wa.on('feed:reacted', (post, emoji, who) => console.log(who.name, emoji || 'retiró su reacción', post.id));   // '' si la retiró
 const vistas = await (await wa.Feed.get(id))?.receipts();   // quién vio un estado propio: [{ contact, status, delivered_at, read_at, played_at }]
 ```
 
@@ -405,6 +406,7 @@ off();   // desuscribe
 | `message:responded` | `(message, chat, contact, 'yes' \| 'no' \| 'maybe', guests, wa)` — respuesta a un evento |
 | `message:receipt` | `(message, chat, contact, 'delivered' \| 'read' \| 'played', wa)` — cada nivel que alcanza un destinatario de un mensaje propio |
 | `feed:created` `feed:updated` `feed:deleted` | `(feed, wa)` |
+| `feed:reacted` | `(feed, emoji, contact, wa)` — reacción a un estado, junto a `feed:updated`; `emoji` es `''` si se retiró y `contact` es quien reaccionó |
 | `feed:viewed` | `(feed, contact, wa)` — alguien vio un estado propio |
 | `catalog:updated` | `(catalog, wa)` — una descarga posterior cambió el catálogo |
 

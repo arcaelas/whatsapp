@@ -2,6 +2,12 @@
 
 All notable changes to `@arcaelas/whatsapp` will be documented in this file.
 
+## [9.0.2] - 2026-12-31
+
+### Added
+
+- **`feed:reacted`** `(feed, emoji, contact, wa)`: avisa la reacción a un estado con el emoji —`''` cuando se retira— y quien reaccionó —la cuenta propia en el eco de `feed.reactions(emoji)`—, en el mismo orden que `message:reacted` sin el chat. Sale junto a `feed:updated`, que no cambia; la misma reacción repetida no se avisa dos veces y marcar un estado como visto no lo emite. `feed.sub()` lo avisa como `reacted`, con `emoji` y `contact`, igual que `msg.sub()`, y `FeedEvent` suma `reacted`.
+
 ## [9.0.1] - 2026-12-29
 
 ### Added

@@ -20,7 +20,7 @@ import type { Instance, WatchEvent } from '~/lib/whatsapp';
 export type Raw = WAMessage | WAMessageUpdate | MessageUserReceiptUpdate | LIDMapping;
 
 /** Lo que le pasa a un estado, tal como lo avisa `sub()`. / What happens to a status, as `sub()` reports it. */
-export type FeedEvent = 'updated' | 'deleted' | 'seen';
+export type FeedEvent = 'updated' | 'deleted' | 'reacted' | 'seen';
 
 /** Vida de un estado: 24 horas en ms. / Status lifetime: 24 hours in ms. */
 export const TTL_MS = 86_400_000;
@@ -216,13 +216,15 @@ export default function feed(instance: Instance) {
         }
 
         /**
-         * Se suscribe a lo que le pasa al estado: cambia, se retira o lo ven.
-         * Subscribes to what happens to the status: it changes, is revoked or gets viewed.
+         * Se suscribe a lo que le pasa al estado: cambia, se retira, recibe una reacción —en `emoji`
+         * y `contact`— o lo ven.
+         * Subscribes to what happens to the status: it changes, is revoked, gets a reaction —in
+         * `emoji` and `contact`— or gets viewed.
          *
          * @param handler - Recibe cada cambio / Receives every change
          * @returns Función para desuscribirse / Function to unsubscribe
          */
-        sub(handler: (event: WatchEvent<FeedEvent, Feed>) => void): () => void {
+        sub(handler: (event: WatchEvent<FeedEvent, Feed> & { emoji?: string; contact?: Contact }) => void): () => void {
             let viewed = this.seen();
             const off = [
                 wa.on('feed:updated', (found) => {
@@ -231,6 +233,7 @@ export default function feed(instance: Instance) {
                     if (viewed === false && found.seen()) handler({ name: 'seen', payload: found });
                     viewed = found.seen();
                 }),
+                wa.on('feed:reacted', (found, emoji, contact) => found.id === this.id && handler({ name: 'reacted', payload: found, emoji, contact })),
                 wa.on('feed:deleted', (found) => found.id === this.id && handler({ name: 'deleted', payload: found })),
             ];
             return () => off.forEach((unsubscribe) => unsubscribe());
