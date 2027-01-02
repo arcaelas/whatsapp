@@ -291,10 +291,10 @@ La clase ligada lleva cada lectura, envío y acción por id con la sesión ya ap
 
 | Grupo   | Miembros                                                                                         |
 | ------- | ------------------------------------------------------------------------------------------------ |
-| Lectura | `get(cid, mid)`, `list(cid, offset?, limit?)`, `reactions(cid, mid)`                             |
-| Envío   | `text`, `image`, `video`, `audio`, `sticker`, `location`, `poll`, `document`, `vcard`, `event`   |
-| Acción  | `react(cid, mid, emoji)`, `star(cid, mid, value)`, `seen(cid, mid)`, `edit(cid, mid, caption)`, `forward(cid, mid, target)`, `delete(cid, mid, all?)`, `pin(cid, mid, value, days?)` |
-| Clases  | `Text`, `Image`, `Video`, `Audio`, `Sticker`, `Document`, `Location`, `Poll`, `VCard`, `Event`, `Product` |
+| Lectura | `get(cid, mid)`, `list(cid, offset?, limit?)`                                                    |
+| Envío   | `text`, `image` (también stickers, con `sticker: true`), `video`, `audio`, `document`, `location`, `poll`, `vcard`, `event` |
+| Acción  | `delete(cid, mid, all?)`; lo demás se hace en la instancia, como en `(await wa.Message.get(cid, mid))?.reactions('👍')` |
+| Clases  | `Text`, `Image`, `Video`, `Audio`, `Sticker`, `Document`, `Location`, `Poll`, `VCard`, `Event`, `Product`, `Invite` |
 
 Esas clases existen solo ahí: el paquete exporta `Text`, `Poll` y el resto como tipos, así que
 `instanceof` pasa por la clase ligada, como en `msg instanceof wa.Message.Poll`.

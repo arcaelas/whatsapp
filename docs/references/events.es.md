@@ -68,7 +68,8 @@ wa.on('error',        (error) => console.error(error.code, error.message));
 | Evento             | Firma                      | Se dispara cuando…                                                       |
 | ------------------ | -------------------------- | -------------------------------------------------------------------------- |
 | `contact:created`  | `[contact, chat, wa]`      | Se registra un contacto nuevo, o se autocrea desde un mensaje entrante.   |
-| `contact:updated`  | `[contact, chat, wa]`      | Cambia el nombre, el notify, la imagen, el estado o el LID de un contacto; también cuando `content()` lee una biografía distinta de la guardada, y cuando el contacto sale de la agenda —desde el teléfono o con `rename(null)`—: la ficha queda sin su nombre de agenda.|
+| `contact:updated`  | `[contact, chat, wa]`      | Cambia el nombre, el notify, la imagen, el estado o el LID de un contacto; también cuando `content()` lee una biografía distinta de la guardada, y cuando el contacto sale de la agenda —desde el teléfono o con `rename(null)`—: la ficha queda sin su nombre de agenda, justo después de `contact:removed`.|
+| `contact:removed`  | `[contact, chat, wa]`      | El contacto sale de la agenda —desde el teléfono o con `rename(null)`—, justo antes de su `contact:updated`: `contact` es la ficha ya sin su nombre de agenda, y ficha, chat y mensajes se conservan. Sale una vez por baja, sólo cuando la ficha tenía nombre de agenda. |
 | `contact:deleted`  | `[contact, wa]`            | Una ficha sale del motor: la guardada bajo el LID, cuando WhatsApp revela su teléfono y la ficha se une a la del teléfono. |
 | `contact:presence` | `[contact, action, wa]`    | Alguien entró, salió, escribe o graba. Solo llega de los contactos suscritos con `contact.sub()`; `action` es `online`, `offline`, `typing` o `recording` —dejar de escribir o de grabar llega como `online`—, y `offline` guarda la última conexión del contacto en `contact.seen`. |
 
@@ -102,7 +103,7 @@ wa.on('contact:created', async (contact, chat, client) => {
 | `chat:demoted`     | `[chat, contacts, wa]` | Personas dejaron de administrar el grupo.                                             |
 | `chat:presence`    | `[chat, contact, action, wa]` | Como `contact:presence`, con el chat donde ocurre: el 1:1 del contacto, o el grupo donde un participante escribe o graba. La presencia de un grupo llega cuando se suscribe con `chat.sub()`. |
 | `chat:changed`     | `[chat, change, wa]` | Dice qué cambió, junto a `chat:updated`: `name`, `description`, `photo`, `announce`, `restrict`, `ephemeral`, `unread` (marcado como leído o no leído, no la llegada de mensajes) o `cleared` (sólo desde `chat.clear()`: baileys no informa el vaciado hecho desde el teléfono). `photo`, `announce` y `restrict` llegan con el aviso de WhatsApp, también en los cambios propios. |
-| `chat:invited`     | `[chat, inviter, invitation, wa]` | Un mensaje trae una invitación a un grupo. `invitation` es `{ code, expires_at, message }`; `wa.Chat.join(invitation.message)` la acepta. Los mensajes del historial no lo emiten. |
+| `chat:invited`     | `[chat, inviter, invitation, wa]` | Un mensaje trae una invitación a un grupo. `invitation` es `{ code, expires_at, message }`, donde `message` es un `wa.Message.Invite`; `wa.Chat.join(invitation.message)` la acepta. Los mensajes del historial y las invitaciones propias no lo emiten. |
 
 Los seis eventos de fijado, archivado y silencio salen solo cuando el valor cambia de verdad: un
 cambio hecho con `chat.pinned()`, `chat.archived()` o `chat.muted()` los emite en cuanto WhatsApp lo
@@ -213,7 +214,7 @@ const wa = new WhatsApp({ engine: new FileSystemEngine('./data/wa') });
 
 const events = [
     'connected', 'disconnected', 'error', 'history:synced',
-    'contact:created', 'contact:updated', 'contact:deleted', 'contact:presence',
+    'contact:created', 'contact:updated', 'contact:removed', 'contact:deleted', 'contact:presence',
     'chat:created', 'chat:updated', 'chat:deleted', 'chat:presence', 'chat:changed', 'chat:invited',
     'chat:joined', 'chat:left', 'chat:promoted', 'chat:demoted',
     'chat:pinned', 'chat:unpinned',

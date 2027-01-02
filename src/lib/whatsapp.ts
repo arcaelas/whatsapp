@@ -146,6 +146,7 @@ interface EventMap {
     'history:synced': [WhatsApp];
     'contact:created': [Contact, Chat, WhatsApp];
     'contact:updated': [Contact, Chat, WhatsApp];
+    'contact:removed': [Contact, Chat, WhatsApp];
     'contact:deleted': [Contact, WhatsApp];
     'contact:presence': [Contact, Presence, WhatsApp];
     'chat:presence': [Chat, Contact, Presence, WhatsApp];

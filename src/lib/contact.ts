@@ -12,7 +12,7 @@ import { deserialize } from '~/lib/store';
 import type { Instance, Presence, WatchEvent } from '~/lib/whatsapp';
 
 /** Lo que le pasa a un contacto, tal como lo avisa `sub()`. / What happens to a contact, as `sub()` reports it. */
-export type ContactEvent = 'created' | 'updated' | 'deleted' | Presence;
+export type ContactEvent = 'created' | 'updated' | 'removed' | 'deleted' | Presence;
 
 /**
  * Contacto ligado a la sesión viva: el documento de baileys se guarda íntegro y privado, y lo
@@ -35,14 +35,15 @@ export default function contact(instance: Instance) {
     /**
      * Saca a un contacto de la agenda en el engine: la ficha pierde el nombre de agenda, y su chat
      * 1:1 también cuando lo mostraba; ficha, chat y mensajes se conservan. Lo comparten la baja hecha
-     * con `rename(null)` y la que llega del teléfono, así las dos dejan lo mismo y avisan lo mismo:
-     * `contact:updated` y, si el chat cambió, `chat:updated` y `chat:changed` con `name`. Las bajas van
-     * en fila, así la propia y su eco no avisan dos veces.
+     * con `rename(null)` y la que llega del teléfono, así las dos dejan lo mismo y avisan lo mismo: si
+     * el chat cambió, `chat:updated` y `chat:changed` con `name`, y luego `contact:removed` justo antes
+     * de `contact:updated`. Las bajas van en fila, así la propia y su eco no avisan dos veces.
      * Removes a contact from the address book in the engine: the card loses the address-book name,
      * and so does its 1:1 chat when it showed it; card, chat and messages are kept. Shared by the
      * removal made with `rename(null)` and the one arriving from the phone, so both leave the same and
-     * report the same: `contact:updated` and, when the chat changed, `chat:updated` and `chat:changed`
-     * with `name`. Removals are queued, so the own one and its echo do not report twice.
+     * report the same: when the chat changed, `chat:updated` and `chat:changed` with `name`, and then
+     * `contact:removed` right before `contact:updated`. Removals are queued, so the own one and its
+     * echo do not report twice.
      *
      * @param jid - JID canónico del contacto / Canonical contact JID
      */
@@ -50,17 +51,19 @@ export default function contact(instance: Instance) {
     const forget = (jid: string): Promise<void> => {
         const next = queue.then(async () => {
             const [card, room] = await Promise.all([read<Raw>(`/contact/${jid}`), read<ChatRaw & { id: string }>(`/chat/${jid}`)]);
-            if (!card?.name) return;
-            const doc = { ...card, name: undefined };
-            const named = room !== null && room.name === card.name;
-            const place = room && named ? { ...room, name: undefined } : room;
-            await Promise.all([write(`/contact/${jid}`, doc), place && named && write(`/chat/${jid}`, place, toNumber(place.conversationTimestamp) * 1_000 || undefined)]);
-            const chat = new wa.Chat(place ?? { id: jid });
-            if (named) {
-                wa.emit('chat:updated', chat, wa);
-                wa.emit('chat:changed', chat, 'name', wa);
+            if (card?.name) {
+                const doc = { ...card, name: undefined };
+                const named = room !== null && room.name === card.name;
+                const place = room && named ? { ...room, name: undefined } : room;
+                await Promise.all([write(`/contact/${jid}`, doc), place && named && write(`/chat/${jid}`, place, toNumber(place.conversationTimestamp) * 1_000 || undefined)]);
+                const [chat, person] = [new wa.Chat(place ?? { id: jid }), new wa.Contact(doc)];
+                if (named) {
+                    wa.emit('chat:updated', chat, wa);
+                    wa.emit('chat:changed', chat, 'name', wa);
+                }
+                wa.emit('contact:removed', person, chat, wa);
+                wa.emit('contact:updated', person, chat, wa);
             }
-            wa.emit('contact:updated', new wa.Contact(doc), chat, wa);
         });
         queue = next.catch(() => null);
         return next;
@@ -189,12 +192,13 @@ export default function contact(instance: Instance) {
          * En la cuenta misma cambia el nombre público de WhatsApp; en otro contacto, el nombre con que
          * la cuenta lo guarda en su agenda, igual que `name(value)` en su chat 1:1, y null lo saca de
          * la agenda —la inversa de guardarlo—: la ficha, el chat y sus mensajes se conservan, sin el
-         * nombre de agenda, igual que cuando lo borra el teléfono, y avisa `contact:updated`.
+         * nombre de agenda, igual que cuando lo borra el teléfono, y avisa `contact:removed` y
+         * `contact:updated`.
          * On the account itself it changes the WhatsApp public name; on another contact, the name the
          * account saves it with in its address book, like `name(value)` on its 1:1 chat, and null
          * removes it from the address book —the inverse of saving it—: the card, the chat and its
          * messages are kept, without the address-book name, the same as when the phone deletes it, and
-         * it reports `contact:updated`.
+         * it reports `contact:removed` and `contact:updated`.
          *
          * @param name - Nombre nuevo, o null para sacarlo de la agenda / New name, or null to remove it from the address book
          * @throws UNAUTHORIZED con null en la cuenta misma / with null on the account itself
@@ -298,16 +302,16 @@ export default function contact(instance: Instance) {
         }
 
         /**
-         * Se suscribe a todo lo que le pasa al contacto: se crea, cambia o se borra, y su presencia
-         * —`online`, `offline`, `typing`, `recording`—; con `offline` llega también su última
-         * conexión en `seen`. Cada suscripción queda en un pool por contacto: WhatsApp deja de enviar
-         * la presencia al reconectar y cada `connected` la vuelve a pedir, y el mismo handler sobre el
-         * mismo contacto no se registra dos veces.
-         * Subscribes to everything that happens to the contact: created, updated or deleted, and its
-         * presence —`online`, `offline`, `typing`, `recording`—; with `offline` its last seen arrives
-         * too, in `seen`. Every subscription stays in a per-contact pool: WhatsApp stops sending
-         * presence on reconnect and every `connected` requests it again, and the same handler on the
-         * same contact is not registered twice.
+         * Se suscribe a todo lo que le pasa al contacto: se crea, cambia, sale de la agenda o se borra,
+         * y su presencia —`online`, `offline`, `typing`, `recording`—; con `offline` llega también su
+         * última conexión en `seen`. Cada suscripción queda en un pool por contacto: WhatsApp deja de
+         * enviar la presencia al reconectar y cada `connected` la vuelve a pedir, y el mismo handler
+         * sobre el mismo contacto no se registra dos veces.
+         * Subscribes to everything that happens to the contact: created, updated, removed from the
+         * address book or deleted, and its presence —`online`, `offline`, `typing`, `recording`—; with
+         * `offline` its last seen arrives too, in `seen`. Every subscription stays in a per-contact
+         * pool: WhatsApp stops sending presence on reconnect and every `connected` requests it again,
+         * and the same handler on the same contact is not registered twice.
          *
          * @param handler - Recibe cada cambio / Receives every change
          * @returns Función para desuscribirse / Function to unsubscribe
@@ -323,6 +327,7 @@ export default function contact(instance: Instance) {
             const off = [
                 wa.on('contact:created', (who) => mine(who) && handler({ name: 'created', payload: who })),
                 wa.on('contact:updated', (who) => mine(who) && handler({ name: 'updated', payload: who })),
+                wa.on('contact:removed', (who) => mine(who) && handler({ name: 'removed', payload: who })),
                 wa.on('contact:deleted', (who) => mine(who) && handler({ name: 'deleted', payload: who })),
                 wa.on('contact:presence', (who, presence) => mine(who) && handler({ name: presence, payload: who })),
             ];

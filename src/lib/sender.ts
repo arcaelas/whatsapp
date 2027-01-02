@@ -11,6 +11,7 @@
  */
 
 import { generateWAMessage, jidNormalizedUser, toNumber, type AnyMessageContent, type MessageUserReceiptUpdate, type WAMessage } from 'baileys';
+import { randomUUID } from 'node:crypto';
 import type { Contact } from '~/lib/contact';
 import type { Message, Receipt } from '~/lib/message';
 import { deserialize, serialize } from '~/lib/store';
@@ -112,6 +113,39 @@ export default function sender(instance: Instance) {
             void instance.socket.sendPresenceUpdate('unavailable').catch(() => null);
         }, 30_000).unref();
     };
+    /** Bloques RIFF de un WebP en orden, o ninguno si no es WebP. / RIFF chunks of a WebP in order, or none when it is not a WebP. */
+    const chunks = (file: Buffer): Array<{ id: string; data: Buffer }> => {
+        const found: Array<{ id: string; data: Buffer }> = [];
+        for (let at = 12; file.toString('latin1', 8, 12) === 'WEBP' && at + 8 <= file.length; at += 8 + found.at(-1)!.data.length + (found.at(-1)!.data.length % 2)) {
+            found.push({ id: file.toString('latin1', at, at + 4), data: file.subarray(at + 8, at + 8 + file.readUInt32LE(at + 4)) });
+        }
+        return found;
+    };
+    /**
+     * El WebP con el paquete y el autor en el EXIF que WhatsApp lee de un sticker, en lugar del que
+     * traía; uno que no es WebP sale igual.
+     * The WebP with the pack and the author in the EXIF WhatsApp reads from a sticker, in place of the
+     * one it carried; one that is not a WebP comes out unchanged.
+     */
+    const stamp = (file: Buffer, pack: string, author: string): Buffer => {
+        const json = Buffer.from(JSON.stringify({ 'sticker-pack-id': randomUUID(), 'sticker-pack-name': pack, 'sticker-pack-publisher': author, emojis: [] }), 'utf-8');
+        const exif = Buffer.concat([Buffer.from('49492a00080000000100415707000000000016000000', 'hex'), json]);
+        const [head, ...rest] = chunks(file).filter((chunk) => chunk.id !== 'EXIF');
+        const bits = head?.id === 'VP8L' && head.data.length >= 5 ? head.data.readUInt32LE(1) : 0;
+        const size = head?.id === 'VP8L' && head.data.length >= 5 ? { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1, flags: (bits >>> 28) & 1 ? 0x18 : 0x08 }
+            : head?.id === 'VP8 ' && head.data.length >= 10 ? { width: head.data.readUInt16LE(6) & 0x3fff, height: head.data.readUInt16LE(8) & 0x3fff, flags: 0x08 }
+                : null;
+        const [canvas, le] = [Buffer.alloc(10), (value: number) => Buffer.from([value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff, (value >>> 24) & 0xff])];
+        exif.writeUInt32LE(json.length, 14);
+        canvas.writeUInt8(size?.flags ?? 0, 0);
+        canvas.writeUIntLE(Math.max((size?.width ?? 1) - 1, 0), 4, 3);
+        canvas.writeUIntLE(Math.max((size?.height ?? 1) - 1, 0), 7, 3);
+        const list = head?.id === 'VP8X' && head.data.length === 10 ? [{ id: 'VP8X', data: Buffer.concat([Buffer.from([head.data[0]! | 0x08]), head.data.subarray(1)]) }, ...rest]
+            : head && size ? [{ id: 'VP8X', data: canvas }, head, ...rest]
+                : [];
+        const body = Buffer.concat(list.concat(list.length ? [{ id: 'EXIF', data: exif }] : []).flatMap((chunk) => [Buffer.from(chunk.id, 'latin1'), le(chunk.data.length), chunk.data, Buffer.alloc(chunk.data.length % 2)]));
+        return list.length ? Buffer.concat([Buffer.from('RIFF', 'latin1'), le(body.length + 4), Buffer.from('WEBP', 'latin1'), body]) : file;
+    };
     class Sender {
         /** Qué es la instancia y a qué chat pertenece; cada entidad lo define. / What the instance is and which chat it belongs to; every entity defines it. */
         [route](): Route {
@@ -120,15 +154,15 @@ export default function sender(instance: Instance) {
 
         /**
          * Capacidades de la sesión que comparten las entidades —leer y escribir el engine, resolver
-         * identificadores, metadatos, imágenes en caché, presencia, rechazos de permiso y acuses—; no
-         * forman parte de la API.
+         * identificadores, metadatos, imágenes en caché, presencia, rechazos de permiso, acuses y los
+         * bloques de un WebP—; no forman parte de la API.
          * Session capabilities shared by the entities —engine reads and writes, identifier
-         * resolution, metadata, cached images, presence, permission rejections and receipts—; they are
-         * not part of the API.
+         * resolution, metadata, cached images, presence, permission rejections, receipts and the chunks
+         * of a WebP—; they are not part of the API.
          *
          * @internal
          */
-        static readonly [internal] = { read, write, resolve, metadata, picture, awake, denied, receipts };
+        static readonly [internal] = { read, write, resolve, metadata, picture, awake, denied, receipts, chunks };
 
         /**
          * Envío base: resuelve el chat, cita si hay `mid`, traduce las menciones al LID en los grupos
@@ -188,19 +222,28 @@ export default function sender(instance: Instance) {
             return Sender.#send(cid, { text: caption }, extra);
         }
 
-        /** Envía una imagen; con `sticker`, un sticker en WebP convertido con `sharp` si hace falta. / Sends an image; with `sticker`, a WebP sticker converted with `sharp` when needed. */
-        static async image(cid: string, buf: Buffer, extra: Extra & { caption?: string; sticker?: boolean } = {}): Promise<Message> {
-            if (extra.sticker !== true) return Sender.#send(cid, { image: buf, caption: extra.caption }, extra, buf);
+        /**
+         * Envía una imagen con el `mimetype` dado, o `image/jpeg`. Con `sticker`, un sticker en WebP:
+         * otro formato se convierte con `sharp`, un GIF con todos sus cuadros, y `pack` y `author`
+         * quedan en su EXIF.
+         * Sends an image with the given `mimetype`, or `image/jpeg`. With `sticker`, a WebP sticker:
+         * another format is converted with `sharp`, a GIF with all its frames, and `pack` and `author`
+         * go into its EXIF.
+         */
+        static async image(cid: string, buf: Buffer, extra: Extra & { caption?: string; mimetype?: string; sticker?: boolean; pack?: string; author?: string } = {}): Promise<Message> {
+            if (extra.sticker !== true) return Sender.#send(cid, { image: buf, caption: extra.caption, ...(extra.mimetype && { mimetype: extra.mimetype }) }, extra, buf);
             const webp = buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP';
             const sharp = webp ? null : (await import('sharp').catch(() => {
                 throw new Error('ERR_STICKER_LIB');
             })).default;
-            return Sender.#send(cid, { sticker: sharp ? await sharp(buf).resize(512, 512, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).webp().toBuffer() : buf }, extra);
+            const converted = sharp ? await sharp(buf, { animated: true }).resize(512, 512, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).webp().toBuffer() : buf;
+            const sticker = extra.pack || extra.author ? stamp(converted, extra.pack ?? '', extra.author ?? '') : converted;
+            return Sender.#send(cid, { sticker, isAnimated: chunks(sticker).some((chunk) => chunk.id === 'ANIM') }, extra, sticker);
         }
 
-        /** Envía un video; `gif` lo reproduce en bucle y sin sonido, y `ptv` lo envía como videonota redonda. / Sends a video; `gif` plays it looped and muted, and `ptv` sends it as a round video note. */
-        static video(cid: string, buf: Buffer, extra: Extra & { caption?: string; gif?: boolean; ptv?: boolean } = {}): Promise<Message> {
-            return Sender.#send(cid, { video: buf, caption: extra.caption, gifPlayback: extra.gif ?? false, ptv: extra.ptv ?? false }, extra, buf);
+        /** Envía un video con el `mimetype` dado, o `video/mp4`; `gif` lo reproduce en bucle y sin sonido, y `ptv` lo envía como videonota redonda. / Sends a video with the given `mimetype`, or `video/mp4`; `gif` plays it looped and muted, and `ptv` sends it as a round video note. */
+        static video(cid: string, buf: Buffer, extra: Extra & { caption?: string; mimetype?: string; gif?: boolean; ptv?: boolean } = {}): Promise<Message> {
+            return Sender.#send(cid, { video: buf, caption: extra.caption, gifPlayback: extra.gif ?? false, ptv: extra.ptv ?? false, ...(extra.mimetype && { mimetype: extra.mimetype }) }, extra, buf);
         }
 
         /** Envía audio; `ptt` lo envía como nota de voz. / Sends audio; `ptt` sends it as a voice note. */
@@ -253,13 +296,13 @@ export default function sender(instance: Instance) {
         }
 
         /** Envía una imagen o un sticker. / Sends an image or a sticker. */
-        image(buf: Buffer, extra: Extra & { caption?: string; sticker?: boolean } = {}): Promise<Message> {
+        image(buf: Buffer, extra: Extra & { caption?: string; mimetype?: string; sticker?: boolean; pack?: string; author?: string } = {}): Promise<Message> {
             const [cid, options] = this.#to(extra);
             return Sender.image(cid, buf, options);
         }
 
         /** Envía un video. / Sends a video. */
-        video(buf: Buffer, extra: Extra & { caption?: string; gif?: boolean; ptv?: boolean } = {}): Promise<Message> {
+        video(buf: Buffer, extra: Extra & { caption?: string; mimetype?: string; gif?: boolean; ptv?: boolean } = {}): Promise<Message> {
             const [cid, options] = this.#to(extra);
             return Sender.video(cid, buf, options);
         }

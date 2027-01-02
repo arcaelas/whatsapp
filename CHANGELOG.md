@@ -2,6 +2,16 @@
 
 All notable changes to `@arcaelas/whatsapp` will be documented in this file.
 
+## [9.0.4] - 2027-01-02
+
+### Added
+
+- **Tipo `invite`**: una invitación a un grupo —la que llega por mensaje y la que envía `chat.invite(...who)`— deja de leerse como un texto y llega como `wa.Message.Invite`, con `type` `'invite'` y `mime` `application/json`. Expone `group` (el JID del grupo), `name` (el nombre del grupo, `''` si no viajó), `code` (`''` si no lo trae), `expires_at` (el vencimiento de la invitación en ISO, o `null`; en esta subclase reemplaza al del mensaje temporal) y su texto en `caption()`, `''` si no tiene. `content()` devuelve el JSON `{ group, name, code, expires_at, caption }`, como `Poll` y `Event`. Los getters leen la última versión del timeline, así que tras `wa.Chat.join(msg)` quedan `code` `''` y `expires_at` `null`, como en WhatsApp. `chat:invited` sale igual que antes, con un `Invite` en `message`, y el paquete exporta el tipo `Invite`. Una invitación ya no es `instanceof wa.Message.Text` y editarla con `caption(value)` rechaza con `UNAUTHORIZED`.
+- **Stickers con paquete y autor**: `image(buf, { sticker: true, pack, author })` escribe el paquete y el autor en el EXIF del WebP, el que WhatsApp muestra al tocar el sticker, en lugar del que traía. `sticker.pack()` los lee como `{ name, author }`, `''` cuando no los trae, y descarga el sticker si aún no está guardado; el sticker enviado ya queda guardado.
+- **GIF animado como sticker**: un GIF se convierte a WebP animado con todos sus cuadros, no sólo el primero, y el envío avisa `isAnimated` a WhatsApp.
+- **`mimetype` en `image()` y `video()`**: etiqueta la imagen o el video con su formato real; sin él baileys envía `image/jpeg` o `video/mp4`, como antes.
+- **`contact:removed`** `(contact, chat, wa)`: avisa que un contacto salió de la agenda —desde el teléfono o con `contact.rename(null)`—, justo antes del `contact:updated` que ya salía, con la ficha sin su nombre de agenda. Sale una vez por baja, aunque llegue el eco de la propia, y sólo cuando la ficha tenía nombre de agenda; lo que ya se emitía no cambia. `contact.sub()` lo avisa como `removed` y `ContactEvent` suma `removed`.
+
 ## [9.0.3] - 2026-12-31
 
 ### Fixed

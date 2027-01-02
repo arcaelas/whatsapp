@@ -2,7 +2,7 @@
 
 `Message` es la clase raíz para cada mensaje entrante o saliente de WhatsApp. Posee toda la API de
 instancia — getters, resolución de autor/chat, contenido, reacciones, respuestas, forwarding,
-edición, eliminación —, hereda los envíos de `Sender`, y once subclases especializadas añaden lo propio de cada payload:
+edición, eliminación —, hereda los envíos de `Sender`, y doce subclases especializadas añaden lo propio de cada payload:
 
 | Subclase | Añade |
 | -------- | ----- |
@@ -10,13 +10,14 @@ edición, eliminación —, hereda los envíos de `Sender`, y once subclases esp
 | `Image` | `width`, `height`, `size`, `thumb` |
 | `Video` | `width`, `height`, `duration`, `size`, `thumb`, `ptv` |
 | `Audio` | `ptt`, `duration`, `size`, `waveform`, `played()` |
-| `Sticker` | `width`, `height`, `animated`, `size`, `thumb` |
+| `Sticker` | `width`, `height`, `animated`, `size`, `thumb`, `pack()` |
 | `Document` | `name`, `pages`, `size`, `thumb` |
 | `Location` | `lat`, `lng`, `name`, `address`, `live`, `link` |
 | `Poll` | `multiple`, `options`, `votes()`, `select()` |
 | `VCard` | `contacts` — `{ name, phone, email }`, con el teléfono en E.164 (sólo dígitos cuando la tarjeta no trae código de país) y el primer EMAIL, o `null`. |
 | `Event` | `name`, `start`, `end`, `canceled`, `link`, `place`, `going`, `attendees()`, `select()` |
 | `Product` | `pid`, `name`, `price`, `currency`, `link`, `thumb()`, `photo()`, `sku`, `hidden`, `catalog()` |
+| `Invite` | `group`, `name`, `code`, `expires_at` — la invitación a un grupo; `expires_at` es el de la invitación, no el del mensaje temporal. |
 
 `width` y `height` valen `0` cuando el media no los trae, como pasa con una imagen enviada desde
 esta sesión cuando baileys no tiene librería de imágenes (`sharp` o `jimp`). Una videonota redonda
@@ -44,7 +45,7 @@ import {
     message,
     type Message,
     type Text, type Image, type Video, type Audio, type Sticker, type Document,
-    type Location, type Poll, type VCard, type Event, type Product,
+    type Location, type Poll, type VCard, type Event, type Product, type Invite,
 } from '@arcaelas/whatsapp';
 ```
 
@@ -88,7 +89,7 @@ wa.on('message:created', async (msg, chat) => {
         console.log('file:', msg.name, msg.pages, 'pages', msg.size, 'bytes');
     }
     if (msg instanceof wa.Message.Location) {
-        console.log('at', msg.lat, msg.lng, 'live?', msg.live, msg.link);
+        console.log('at', msg.lat, msg.lng, msg.name, msg.address, 'live?', msg.live, msg.link);
     }
     if (msg instanceof wa.Message.Poll) {
         console.log('question:', msg.caption(), 'options:', msg.options);
@@ -101,6 +102,9 @@ wa.on('message:created', async (msg, chat) => {
     }
     if (msg instanceof wa.Message.Product) {
         console.log('product:', msg.name, msg.price, msg.currency, 'pid', msg.pid);
+    }
+    if (msg instanceof wa.Message.Invite) {
+        console.log('invite:', msg.name, msg.group, msg.code, msg.expires_at);
     }
 });
 ```
@@ -120,6 +124,7 @@ switch (msg.type) {
     case 'vcard':    break;
     case 'event':    break;
     case 'product':  break;
+    case 'invite':   break;
 }
 ```
 
@@ -134,14 +139,14 @@ switch (msg.type) {
 | `mid`        | `string \| null`                                                  | Identificador del mensaje citado, o `null`.                                                      |
 | `from`       | `string`                                                          | JID del autor: el del teléfono cuando la llave lo trae; si no, el LID.                           |
 | `me`         | `boolean`                                                         | `true` cuando la cuenta autenticada es la autora.                                                |
-| `type`       | `'text' \| 'image' \| 'video' \| 'audio' \| 'sticker' \| 'document' \| 'location' \| 'poll' \| 'vcard' \| 'event' \| 'product'` | Tipo del mensaje. |
-| `mime`       | `string`                                                          | `text/plain` en texto y productos, `application/json` en encuesta/ubicación/tarjeta/evento, el MIME real en media. |
+| `type`       | `'text' \| 'image' \| 'video' \| 'audio' \| 'sticker' \| 'document' \| 'location' \| 'poll' \| 'vcard' \| 'event' \| 'product' \| 'invite'` | Tipo del mensaje. |
+| `mime`       | `string`                                                          | `text/plain` en texto y productos, `application/json` en encuesta/ubicación/tarjeta/evento/invitación, el MIME real en media. |
 | `status`     | `'error' \| 'pending' \| 'sent' \| 'delivered' \| 'read' \| 'played'` | Estado de entrega; un `error` posterior manda sobre cualquier avance.                       |
 | `reason`     | `string \| null`                                                  | Motivo del rechazo cuando `status` es `error`: `restricted` (WhatsApp limitó la cuenta y bloquea chats nuevos), `invalid-session`, o el código crudo. |
 | `mentioned`  | `boolean`                                                         | `true` cuando la cuenta está mencionada en el cuerpo (compara JID y LID).                        |
 | `edited`     | `boolean`                                                         | `true` cuando el timeline guarda una edición posterior.                                          |
 | `once`       | `boolean`                                                         | `true` cuando es de una sola vista o reproducción; `content()` igual devuelve su binario.       |
-| `expires_at` | `string \| null`                                                  | Vencimiento de un mensaje temporal en ISO, o `null`.                                             |
+| `expires_at` | `string \| null`                                                  | Vencimiento de un mensaje temporal en ISO, o `null`; en un `Invite`, el vencimiento de la invitación. |
 | `revoked_at` | `string \| null`                                                  | Cuándo se eliminó para todos, en ISO, o `null`. El mensaje queda para que la interfaz muestre *se eliminó este mensaje*. |
 | `business`   | `string \| null`                                                  | Negocio verificado que firma el mensaje, o `null`.                                               |
 | `created_at` | `string`                                                          | Fecha de creación en ISO.                                                                        |
@@ -166,7 +171,7 @@ caption(value: string): Promise<string>
 
 El texto o el pie del media según la última edición (la pregunta en una encuesta, la descripción en
 un evento, el comentario de una ubicación —vacío si no tiene—, el cuerpo o la descripción en un
-producto). Con texto edita un mensaje **tuyo** de tipo
+producto, el texto escrito con una invitación a un grupo). Con texto edita un mensaje **tuyo** de tipo
 `text`, `image` o `video` dentro de los 15 minutos que WhatsApp permite editar; cualquier otro, o una
 edición posterior, rechaza con `UNAUTHORIZED`.
 
@@ -242,11 +247,12 @@ lo derivan del timeline:
 | --------------------------------------------- | ------------------------------------------ |
 | `text`                                        | Texto UTF-8.                               |
 | `image` / `video` / `audio` / `sticker` / `document` | Binario descifrado.                 |
-| `location`                                    | JSON `{ lat, lng }`.                       |
+| `location`                                    | JSON `{ lat, lng, name, address }`.        |
 | `poll`                                        | JSON `{ content, options: [{ content }] }`. |
 | `vcard`                                       | Las vCard crudas.                          |
 | `event`                                       | JSON del mensaje del evento.               |
 | `product`                                     | La descripción del producto.               |
+| `invite`                                      | JSON `{ group, name, code, expires_at, caption }`. |
 
 ### `author()` / `chat()` / `message()` / `mentions()`
 
@@ -320,8 +326,8 @@ await wa.Message.text(cid, 'hola', { mid });           // los mismos estáticos 
 | Método                        | Contenido                                                | Opciones propias                             |
 | ----------------------------- | -------------------------------------------------------- | -------------------------------------------- |
 | `text(cid?, caption, extra?)` | `string`                                                 | —                                            |
-| `image(cid?, buf, extra?)`    | `Buffer`                                                 | `caption?`, `sticker?`                       |
-| `video(cid?, buf, extra?)`    | `Buffer`                                                 | `caption?`, `gif?`, `ptv?`                   |
+| `image(cid?, buf, extra?)`    | `Buffer`                                                 | `caption?`, `mimetype?`, `sticker?`, `pack?`, `author?` |
+| `video(cid?, buf, extra?)`    | `Buffer`                                                 | `caption?`, `mimetype?`, `gif?`, `ptv?`      |
 | `audio(cid?, buf, extra?)`    | `Buffer`                                                 | `ptt?` (por defecto `true`)                  |
 | `document(cid?, buf, extra)`  | `Buffer`                                                 | `file_name`, `mimetype?`, `caption?`         |
 | `location(cid?, loc, extra?)` | `{ lat, lng, name?, address? }`                          | —                                            |
@@ -344,8 +350,11 @@ interface Extra {
 
 !!! info "Stickers"
     `image(buf, { sticker: true })` envía un sticker. WhatsApp sólo acepta WebP: otro formato se
-    convierte a WebP de 512×512 con `sharp` cuando está instalado, y sin él el envío rechaza con
-    `ERR_STICKER_LIB`. `sharp` sigue siendo una dependencia opcional.
+    convierte a WebP de 512×512 con `sharp` cuando está instalado, un GIF con todos sus cuadros, y
+    sin él el envío rechaza con `ERR_STICKER_LIB`. `sharp` sigue siendo una dependencia opcional.
+    `pack` y `author` quedan en el EXIF que WhatsApp lee del sticker, y `sticker.pack()` los lee
+    como `{ name, author }`, `''` cuando no los trae, descargando el sticker una sola vez.
+    `mimetype` etiqueta una imagen o un video; sin él baileys envía `image/jpeg` o `video/mp4`.
 
 !!! info "Menciones: escribe el teléfono, la librería lo traduce"
     Escribe `@<teléfono>` en el texto y pasa las mismas personas en `mentions`. En un grupo que
@@ -515,6 +524,30 @@ if (msg instanceof wa.Message.Event) await msg.select('yes', 1);   // asiste, co
 !!! tip "Payloads de eventos"
     Los listeners de `message:*` reciben `(msg, chat, wa)` y `msg` ya es instancia de la subclase
     correcta, así que `instanceof` funciona sin discriminación manual.
+
+---
+
+## Invitaciones a grupos
+
+Un `wa.Message.Invite` es una invitación a un grupo: la que llega por mensaje y la que la cuenta
+envía con [`chat.invite(...who)`](chat.es.md#invite-invitewho-revoke) a quien su privacidad no deja
+agregar. `group` es el JID del grupo, `name` el nombre del grupo —`''` si no viajó—, `code` el código
+de la invitación y `expires_at` su vencimiento en ISO, o `null` si no vence: en una invitación
+`expires_at` es el de la invitación, no el del mensaje temporal. `caption()` es el texto escrito con
+ella, `''` si no tiene, y `content()` el JSON `{ group, name, code, expires_at, caption }`. Los
+getters leen la última versión del timeline: aceptarla con [`wa.Chat.join(msg)`](chat.es.md) la deja
+vencida, con `code` `''` y `expires_at` `null`, como en WhatsApp. Una invitación recibida, fuera del
+historial, también emite `chat:invited` justo después de `message:created`; una propia no. Editarla
+rechaza con `UNAUTHORIZED`.
+
+```typescript title="invite.ts"
+wa.on('message:created', async (msg) => {
+    if (msg instanceof wa.Message.Invite && !msg.me) {
+        console.log(msg.name, msg.group, msg.code, msg.expires_at, msg.caption());
+        await wa.Chat.join(msg);   // la acepta: desde ahora code '' y expires_at null
+    }
+});
+```
 
 ---
 

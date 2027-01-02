@@ -68,7 +68,8 @@ wa.on('error',        (error) => console.error(error.code, error.message));
 | Event              | Signature                  | Fires when…                                                            |
 | ------------------ | -------------------------- | ---------------------------------------------------------------------- |
 | `contact:created`  | `[contact, chat, wa]`      | A new contact is upserted, or auto-created from an inbound message.    |
-| `contact:updated`  | `[contact, chat, wa]`      | A contact's name, notify, image, status or LID changes; also when `content()` reads a bio different from the stored one, and when the contact leaves the address book —from the phone or with `rename(null)`—: the card stays without its address-book name. |
+| `contact:updated`  | `[contact, chat, wa]`      | A contact's name, notify, image, status or LID changes; also when `content()` reads a bio different from the stored one, and when the contact leaves the address book —from the phone or with `rename(null)`—: the card stays without its address-book name, right after `contact:removed`. |
+| `contact:removed`  | `[contact, chat, wa]`      | The contact leaves the address book —from the phone or with `rename(null)`—, right before its `contact:updated`: `contact` is the card already without its address-book name, and card, chat and messages are kept. It fires once per removal, only when the card had an address-book name. |
 | `contact:deleted`  | `[contact, wa]`            | A contact card leaves the engine: the one stored under the LID, once WhatsApp reveals its phone and the card merges into the phone's. |
 | `contact:presence` | `[contact, action, wa]`    | Someone came online, went offline, is typing or recording. Only arrives for contacts subscribed with `contact.sub()`; `action` is one of `online`, `offline`, `typing`, `recording` —stopping typing or recording arrives as `online`—, and `offline` stores the contact's last seen in `contact.seen`. |
 
@@ -102,7 +103,7 @@ wa.on('contact:created', async (contact, chat, client) => {
 | `chat:demoted`     | `[chat, contacts, wa]` | People lost the admin role.                                                         |
 | `chat:presence`    | `[chat, contact, action, wa]` | Like `contact:presence`, with the chat where it happens: the contact's 1:1, or the group where a participant types or records. A group's presence arrives once it is subscribed with `chat.sub()`. |
 | `chat:changed`     | `[chat, change, wa]` | Tells what changed, next to `chat:updated`: `name`, `description`, `photo`, `announce`, `restrict`, `ephemeral`, `unread` (marked read or unread, not the arrival of messages) or `cleared` (only from `chat.clear()`: baileys does not report a clearing made from the phone). `photo`, `announce` and `restrict` arrive with WhatsApp's notice, also for own changes. |
-| `chat:invited`     | `[chat, inviter, invitation, wa]` | A message brings an invitation to a group. `invitation` is `{ code, expires_at, message }`; `wa.Chat.join(invitation.message)` accepts it. History messages do not emit it. |
+| `chat:invited`     | `[chat, inviter, invitation, wa]` | A message brings an invitation to a group. `invitation` is `{ code, expires_at, message }`, where `message` is a `wa.Message.Invite`; `wa.Chat.join(invitation.message)` accepts it. History messages and own invitations do not emit it. |
 
 The six pin, archive and mute events fire only when the value really changes: a change made with
 `chat.pinned()`, `chat.archived()` or `chat.muted()` emits them as soon as WhatsApp accepts it, and
@@ -214,7 +215,7 @@ const wa = new WhatsApp({ engine: new FileSystemEngine('./data/wa') });
 
 const events = [
     'connected', 'disconnected', 'error', 'history:synced',
-    'contact:created', 'contact:updated', 'contact:deleted', 'contact:presence',
+    'contact:created', 'contact:updated', 'contact:removed', 'contact:deleted', 'contact:presence',
     'chat:created', 'chat:updated', 'chat:deleted', 'chat:presence', 'chat:changed', 'chat:invited',
     'chat:joined', 'chat:left', 'chat:promoted', 'chat:demoted',
     'chat:pinned', 'chat:unpinned',
