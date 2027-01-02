@@ -10,7 +10,7 @@ edición, eliminación —, hereda los envíos de `Sender`, y doce subclases esp
 | `Image` | `width`, `height`, `size`, `thumb` |
 | `Video` | `width`, `height`, `duration`, `size`, `thumb`, `ptv` |
 | `Audio` | `ptt`, `duration`, `size`, `waveform`, `played()` |
-| `Sticker` | `width`, `height`, `animated`, `size`, `thumb` |
+| `Sticker` | `width`, `height`, `animated`, `size`, `thumb`, `pack()` |
 | `Document` | `name`, `pages`, `size`, `thumb` |
 | `Location` | `lat`, `lng`, `name`, `address`, `live`, `link` |
 | `Poll` | `multiple`, `options`, `votes()`, `select()` |
@@ -326,8 +326,8 @@ await wa.Message.text(cid, 'hola', { mid });           // los mismos estáticos 
 | Método                        | Contenido                                                | Opciones propias                             |
 | ----------------------------- | -------------------------------------------------------- | -------------------------------------------- |
 | `text(cid?, caption, extra?)` | `string`                                                 | —                                            |
-| `image(cid?, buf, extra?)`    | `Buffer`                                                 | `caption?`, `sticker?`                       |
-| `video(cid?, buf, extra?)`    | `Buffer`                                                 | `caption?`, `gif?`, `ptv?`                   |
+| `image(cid?, buf, extra?)`    | `Buffer`                                                 | `caption?`, `mimetype?`, `sticker?`, `pack?`, `author?` |
+| `video(cid?, buf, extra?)`    | `Buffer`                                                 | `caption?`, `mimetype?`, `gif?`, `ptv?`      |
 | `audio(cid?, buf, extra?)`    | `Buffer`                                                 | `ptt?` (por defecto `true`)                  |
 | `document(cid?, buf, extra)`  | `Buffer`                                                 | `file_name`, `mimetype?`, `caption?`         |
 | `location(cid?, loc, extra?)` | `{ lat, lng, name?, address? }`                          | —                                            |
@@ -350,8 +350,11 @@ interface Extra {
 
 !!! info "Stickers"
     `image(buf, { sticker: true })` envía un sticker. WhatsApp sólo acepta WebP: otro formato se
-    convierte a WebP de 512×512 con `sharp` cuando está instalado, y sin él el envío rechaza con
-    `ERR_STICKER_LIB`. `sharp` sigue siendo una dependencia opcional.
+    convierte a WebP de 512×512 con `sharp` cuando está instalado, un GIF con todos sus cuadros, y
+    sin él el envío rechaza con `ERR_STICKER_LIB`. `sharp` sigue siendo una dependencia opcional.
+    `pack` y `author` quedan en el EXIF que WhatsApp lee del sticker, y `sticker.pack()` los lee
+    como `{ name, author }`, `''` cuando no los trae, descargando el sticker una sola vez.
+    `mimetype` etiqueta una imagen o un video; sin él baileys envía `image/jpeg` o `video/mp4`.
 
 !!! info "Menciones: escribe el teléfono, la librería lo traduce"
     Escribe `@<teléfono>` en el texto y pasa las mismas personas en `mentions`. En un grupo que

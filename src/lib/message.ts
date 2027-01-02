@@ -85,7 +85,7 @@ type Node = { text?: string | null; caption?: string | null; name?: string | nul
 export default function message(instance: Instance) {
     const { wa, engine } = instance;
     const Sender = sender(instance);
-    const { read, write, resolve, awake, denied, receipts } = Sender[internal];
+    const { read, write, resolve, awake, denied, receipts, chunks } = Sender[internal];
     let timeline_of: (msg: Message) => Raw[] = () => [];
     const own = () => jidNormalizedUser(instance.socket.user?.id ?? '');
     const pn = (...ids: (string | null | undefined)[]) => ids.find((id): id is string => Boolean(id?.endsWith('@s.whatsapp.net')));
@@ -694,6 +694,24 @@ export default function message(instance: Instance) {
         /** Miniatura PNG embebida, o null. / Embedded PNG thumbnail, or null. */
         get thumb(): Buffer | null {
             return bytes(content(this).stickerMessage?.pngThumbnail);
+        }
+
+        /**
+         * Paquete y autor que WhatsApp guarda en el EXIF del sticker, `''` cuando no los trae; descarga
+         * el sticker si aún no está guardado.
+         * Pack and author WhatsApp keeps in the EXIF of the sticker, `''` when it carries none; downloads
+         * the sticker when it is not stored yet.
+         */
+        async pack(): Promise<{ name: string; author: string }> {
+            const exif = chunks(await this.content()).find((chunk) => chunk.id === 'EXIF')?.data.toString('utf-8') ?? '';
+            const json = ((): Record<string, unknown> => {
+                try {
+                    return JSON.parse(exif.slice(exif.indexOf('{'), exif.lastIndexOf('}') + 1));
+                } catch {
+                    return {};
+                }
+            })();
+            return { name: typeof json['sticker-pack-name'] === 'string' ? json['sticker-pack-name'] : '', author: typeof json['sticker-pack-publisher'] === 'string' ? json['sticker-pack-publisher'] : '' };
         }
     }
 

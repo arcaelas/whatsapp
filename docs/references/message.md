@@ -10,7 +10,7 @@ deletion —, inherits the sends of `Sender`, and twelve specialized subclasses 
 | `Image`    | `width`, `height`, `size`, `thumb`                                      |
 | `Video`    | `width`, `height`, `duration`, `size`, `thumb`, `ptv`                   |
 | `Audio`    | `ptt`, `duration`, `size`, `waveform`, `played()`                       |
-| `Sticker`  | `width`, `height`, `animated`, `size`, `thumb`                          |
+| `Sticker`  | `width`, `height`, `animated`, `size`, `thumb`, `pack()`                |
 | `Document` | `name`, `pages`, `size`, `thumb`                                        |
 | `Location` | `lat`, `lng`, `name`, `address`, `live`, `link`                         |
 | `Poll`     | `multiple`, `options`, `votes()`, `select()`                            |
@@ -325,8 +325,8 @@ await wa.Message.text(cid, 'hi', { mid });             // the same statics are o
 | Method                        | Payload                                                  | Own options                                  |
 | ----------------------------- | -------------------------------------------------------- | -------------------------------------------- |
 | `text(cid?, caption, extra?)` | `string`                                                 | —                                            |
-| `image(cid?, buf, extra?)`    | `Buffer`                                                 | `caption?`, `sticker?`                       |
-| `video(cid?, buf, extra?)`    | `Buffer`                                                 | `caption?`, `gif?`, `ptv?`                   |
+| `image(cid?, buf, extra?)`    | `Buffer`                                                 | `caption?`, `mimetype?`, `sticker?`, `pack?`, `author?` |
+| `video(cid?, buf, extra?)`    | `Buffer`                                                 | `caption?`, `mimetype?`, `gif?`, `ptv?`      |
 | `audio(cid?, buf, extra?)`    | `Buffer`                                                 | `ptt?` (default `true`)                      |
 | `document(cid?, buf, extra)`  | `Buffer`                                                 | `file_name`, `mimetype?`, `caption?`         |
 | `location(cid?, loc, extra?)` | `{ lat, lng, name?, address? }`                          | —                                            |
@@ -349,8 +349,11 @@ interface Extra {
 
 !!! info "Stickers"
     `image(buf, { sticker: true })` sends a sticker. WhatsApp only takes WebP: another format is
-    converted to 512×512 WebP with `sharp` when it is installed, and without it the send rejects
-    with `ERR_STICKER_LIB`. `sharp` stays an optional dependency.
+    converted to 512×512 WebP with `sharp` when it is installed, a GIF with all its frames, and
+    without it the send rejects with `ERR_STICKER_LIB`. `sharp` stays an optional dependency.
+    `pack` and `author` go into the EXIF WhatsApp reads from the sticker, and `sticker.pack()` reads
+    them back as `{ name, author }`, `''` when it carries none, downloading the sticker once.
+    `mimetype` labels an image or a video; without it baileys sends `image/jpeg` or `video/mp4`.
 
 !!! info "Mentions: write the phone, the library translates it"
     Write `@<phone>` in the text and pass the same people in `mentions`. In a group that addresses
